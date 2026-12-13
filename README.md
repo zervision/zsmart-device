@@ -1,27 +1,39 @@
 # zeroo-smart-device
 
-**智能物联（AIoT）基于华为海康SoC的智能设备开发工具箱**
+**智能物联（AIoT）基于华为海思 SoC 的智能设备开发工具箱**
 
-让嵌入式智能设备集成开发变得简单，SoC流水线统一抽象，媒体能力统一到zeroo-media-fusion，图像智能配套自动训练与优化，让算法定义适配感知设备，越用越好用。
+让嵌入式智能设备集成开发变得简单，SoC 流水线统一抽象，媒体能力统一到 zeroo-media-fusion，图像智能配套自动训练与优化。
 
 ![zeroo-smart-device 在整体架构中的位置（设备层）](docs/assets/zeroo-smart-device.svg)
 
 ---
 
-## 这是什么
+## zeroo-smart-device 有什么
 
-zeroo-tech 是我们自己做的一套视频物联底座。设备照常接进来，录像在边缘落盘，Web 后台和桌面客户端各自取流。控制面和媒体面分开跑，云端只做调度，不搬运视频。
+设备端固件与开发工具箱，当前适配 Hi3516CV610。把海思的采集/ISP/编码/YOLO 管线封成一套抽象接口，编码流以 RTP-PS 推给 zeroo-media-fusion，由它承担 WebRTC/分发/录像/云端中转；设备端不再自带传输栈。
 
-说白了：装起来能用，接设备不折腾，加协议不用改主程序。
+- 核心抽象：`device_pipeline` / `protocol_plugin` / `resource_profile`，HAL 在 `devices/hisi_3516cv610/`
+- 采集编码：VI/ISP、H.264/H.265、G.711 音频，OSD 叠加
+- 智能：YOLOv8 跑 SVP NPU，检测框坐标走 `detection_report` 上报，不二次编码视频
+- 传输：`rtp_push_plugin` 推流（P1 启用），与上报一样是插件，新增协议不改主程序
+- 配置：`etc/ipc_mini.json`（sensor / streams / ai / push / web 段）
+- 内嵌 Web 管理台：轻量 HTTP 服务 + 配置 REST API + 离线 SPA（`www/`，无构建、无 CDN）
 
-## 有哪些东西
+## 编译和构建
 
-| 组件 | 在哪 | 干什么 |
-| --- | --- | --- |
-| **zeroo-web-server** | 云端 | 设备建模、通道管理、录像编排、鉴权、REST API（Go） |
-| **zeroo-media-fusion** | 边缘 | ZMS 流媒体分发、ZCS 录像存储、zero-agent 私有插件宿主 |
-| **zeroo-client** | 多端 | Web 管理台、Windows 桌面客户端，预览 / 回放 / 云台 |
-| **zeroo-smart-device** | 端侧 | GB28181、ONVIF 摄像机，自研 IPC，边缘传感器 |
+在 HiSilicon 构建机上交叉编译。需要海思 SDK；zmedia-fusion 与本仓同级（提供 zbase/znet，默认 `../zmedia-fusion/libs`，可用 `-DZSMART_LIBS_ROOT=` 覆盖）。
 
-链路是通的：设备 → 边缘 → 云端调度 → 客户端，任何一跳都能单独替换。
+```bash
+export HISI_SDK_SOURCE=/path/to/Hi3516CV610_SDK/smp/a7_linux/source
+./build.sh
+```
 
+`build.sh` 用 `cmake/hisilicon-musl.cmake` 工具链做 Release 构建到 `build/`，产物 `build/zsmart-device`（arm musl）。
+
+## 运行（板端）
+
+```bash
+/opt/zsmart/zsmart-device --config-dir /opt/zsmart/etc
+```
+
+`push` 段指定 zmedia-fusion 的收流目标；`web` 段开管理台，`www/` 拷到 `/opt/zsmart/www`，浏览器访问 `http://<设备IP>/`。`web.user/password` 非空时 REST API 要求 HTTP Basic 鉴权。
