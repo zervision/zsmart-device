@@ -4,7 +4,7 @@
 
 让嵌入式智能设备集成开发变得简单，SoC 流水线统一抽象，媒体能力统一到 zeroo-media-fusion，图像智能配套自动训练与优化。
 
-![zeroo-smart-device 在整体架构中的位置（设备层）](docs/assets/zeroo-smart-device.svg)
+![zeroo-smart-device 在整体架构中的位置（设备层）](docs/assets/zeroo-smart-device.jpeg)
 
 ---
 
