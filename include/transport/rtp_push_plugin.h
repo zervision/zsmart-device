@@ -44,6 +44,14 @@ public:
     void stop() override;
     bool stop_after_device() const override { return false; }
 
+    /**
+     * 按需模式：start() 只保存上下文不推流；由 set_active(true/false)
+     * 控制订阅与 UDP 发送（供信令插件按 viewer 需求启停）。
+     */
+    void set_demand_mode(bool on) { demand_mode_ = on; }
+    bool set_active(bool on);
+    bool is_active() const noexcept { return active_.load(); }
+
 private:
     void on_video(const std::shared_ptr<const ipc_mini::media::MediaFrame>& frame);
     void on_audio(const std::shared_ptr<const ipc_mini::media::MediaFrame>& frame);
@@ -53,6 +61,8 @@ private:
     uint64_t video_sub_{0};
     uint64_t audio_sub_{0};
     std::atomic<bool> running_{false};
+    std::atomic<bool> active_{false};
+    bool demand_mode_{false};
 
     std::mutex mutex_;
     PsMuxer ps_;

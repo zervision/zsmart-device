@@ -45,33 +45,80 @@ bool RtpPushPlugin::start(const ipc_mini::core::ProtocolContext& context)
         return false;
     }
     context_ = context;
+    running_.store(true);
 
-    const bool pushing = (target_.port > 0);
-    if (pushing && !udp_.open(target_.host, target_.port)) {
-        zn_error("[rtp-push] udp open failed %s:%d", target_.host.c_str(),
-                 target_.port);
+    if (demand_mode_) {
+        zn_info("[rtp-push] start(demand): target=%s:%d app=%s stream=%s stream_id=%d",
+                target_.host.c_str(), target_.port, target_.app.c_str(),
+                target_.stream.c_str(), target_.stream_id);
+        return true;
+    }
+    set_active(true);
+    return true;
+}
+
+bool RtpPushPlugin::set_active(bool on)
+{
+    if (!running_.load()) {
         return false;
     }
-    zn_info("[rtp-push] start: target=%s:%d app=%s stream=%s stream_id=%d mode=%s",
-            target_.host.c_str(), target_.port, target_.app.c_str(),
-            target_.stream.c_str(), target_.stream_id,
-            pushing ? "PS-over-RTP push" : "log-only(P0)");
-
-    const int sid = target_.stream_id;
-    video_sub_ = context_.media_source->subscribe(
-        sid, [this](std::shared_ptr<const ipc_mini::media::MediaFrame> frame) {
-            if (frame && frame->type() == ipc_mini::media::MediaType::Video) {
-                on_video(frame);
+    if (on) {
+        if (active_.load()) {
+            return true;
+        }
+        if (target_.port > 0) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!udp_.open(target_.host, target_.port)) {
+                zn_error("[rtp-push] udp open failed %s:%d",
+                         target_.host.c_str(), target_.port);
+                return false;
             }
-        });
-    audio_sub_ = context_.media_source->subscribe(
-        sid, [this](std::shared_ptr<const ipc_mini::media::MediaFrame> frame) {
-            if (frame && frame->type() == ipc_mini::media::MediaType::Audio) {
-                on_audio(frame);
-            }
-        });
+        }
+        active_.store(true);
+        zn_info("[rtp-push] active: target=%s:%d app=%s stream=%s stream_id=%d mode=%s",
+                target_.host.c_str(), target_.port, target_.app.c_str(),
+                target_.stream.c_str(), target_.stream_id,
+                target_.port > 0 ? "PS-over-RTP push" : "log-only(P0)");
+        const int sid = target_.stream_id;
+        video_sub_ = context_.media_source->subscribe(
+            sid, [this](std::shared_ptr<const ipc_mini::media::MediaFrame> frame) {
+                if (frame && frame->type() == ipc_mini::media::MediaType::Video) {
+                    on_video(frame);
+                }
+            });
+        audio_sub_ = context_.media_source->subscribe(
+            sid, [this](std::shared_ptr<const ipc_mini::media::MediaFrame> frame) {
+                if (frame && frame->type() == ipc_mini::media::MediaType::Audio) {
+                    on_audio(frame);
+                }
+            });
+        context_.media_source->request_keyframe(sid);
+        return true;
+    }
 
-    running_.store(true);
+    if (!active_.exchange(false)) {
+        return true;
+    }
+    if (context_.media_source) {
+        if (video_sub_) {
+            context_.media_source->unsubscribe(target_.stream_id, video_sub_);
+        }
+        if (audio_sub_) {
+            context_.media_source->unsubscribe(target_.stream_id, audio_sub_);
+        }
+    }
+    video_sub_ = 0;
+    audio_sub_ = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        udp_.close();
+    }
+    zn_info("[rtp-push] inactive: video_frames=%llu key=%llu audio_frames=%llu "
+            "video_bytes=%llu",
+            (unsigned long long)video_frames_.load(),
+            (unsigned long long)video_keyframes_.load(),
+            (unsigned long long)audio_frames_.load(),
+            (unsigned long long)video_bytes_.load());
     return true;
 }
 
@@ -89,10 +136,13 @@ void RtpPushPlugin::on_video(
                 frame->keyframe() ? 1 : 0, frame->size(),
                 (long long)frame->pts_ms());
     }
-    if (!udp_.is_open()) {
+    if (!active_.load() || !udp_.is_open()) {
         return;
     }
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_.load() || !udp_.is_open()) {
+        return;
+    }
     std::vector<uint8_t> ps;
     ps.reserve(frame->size() + 64);
     ps_.mux_video(frame->data(), frame->size(), frame->pts_ms(),
@@ -112,10 +162,13 @@ void RtpPushPlugin::on_audio(
                 (unsigned long long)n, codec_name(frame->codec()),
                 frame->size(), (long long)frame->pts_ms());
     }
-    if (!udp_.is_open()) {
+    if (!active_.load() || !udp_.is_open()) {
         return;
     }
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_.load() || !udp_.is_open()) {
+        return;
+    }
     std::vector<uint8_t> ps;
     ps.reserve(frame->size() + 64);
     ps_.mux_audio(frame->data(), frame->size(), frame->pts_ms(), frame->codec(),
@@ -131,6 +184,7 @@ void RtpPushPlugin::stop()
     if (!running_.exchange(false)) {
         return;
     }
+    active_.store(false);
     if (context_.media_source) {
         if (video_sub_) {
             context_.media_source->unsubscribe(target_.stream_id, video_sub_);
@@ -141,7 +195,10 @@ void RtpPushPlugin::stop()
     }
     video_sub_ = 0;
     audio_sub_ = 0;
-    udp_.close();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        udp_.close();
+    }
     zn_info("[rtp-push] stop: video_frames=%llu key=%llu audio_frames=%llu "
             "video_bytes=%llu",
             (unsigned long long)video_frames_.load(),
