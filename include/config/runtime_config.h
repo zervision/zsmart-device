@@ -57,12 +57,41 @@ struct WebRtcConfig {
     std::vector<WebRtcIceServerConfig> ice_servers;
 };
 
+/** 本地流媒体引擎（zmedia-fusion）控制参数：按需推流时开启/关闭 WHIP 客户端。 */
+struct SignalingEngineConfig {
+    std::string url{"http://127.0.0.1:18090"};
+    std::string secret;
+    std::string app{"live"};
+    std::string stream{"main"};
+    int rtp_port{18554};
+    int payload_type{96};
+};
+
+/** 云端 zsignal 信令客户端配置。 */
+struct SignalingConfig {
+    bool enable{false};
+    std::string url;
+    std::string token;
+    std::string device_id{"door-1"};
+    std::string app{"live"};
+    std::vector<std::string> streams{"main"};
+    std::string video_codec{"h264"};
+    std::string audio_codec{"opus"};
+    std::string caps_json;
+    bool ai_detect{true};
+    int heartbeat_sec{0};
+    bool tls_verify{false};
+    std::string ca_file;
+    SignalingEngineConfig engine;
+};
+
 struct RuntimeConfig {
     SensorConfig sensor;
     AudioConfig audio;
     StreamsConfig streams;
     RecordConfig record;
     WebRtcConfig webrtc;
+    SignalingConfig signaling;
 };
 
 bool load_runtime_config(const std::string& config_directory,

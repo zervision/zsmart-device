@@ -93,6 +93,30 @@
       }
     ]
   },
+  "signaling": {
+    "_comment": "统一 zsignal 信令（云端 signaling 模块）。按需推流：stream.start -> 本地媒体引擎 WHIP 推流。",
+    "enable": true,
+    "url": "ws://CHANGE_ME:18090/ws",
+    "token": "",
+    "device_id": "door-1",
+    "app": "live",
+    "streams": ["main"],
+    "video_codec": "h264",
+    "audio_codec": "opus",
+    "ai_detect": true,
+    "heartbeat_sec": 0,
+    "tls_verify": false,
+    "ca_file": "",
+    "engine": {
+      "_comment": "板端本地 zmedia-fusion 控制地址与本地 RTP-PS 收流端口（仅本机回环，不对外推 RTP）。",
+      "url": "http://127.0.0.1:18090",
+      "secret": "",
+      "app": "live",
+      "stream": "main",
+      "rtp_port": 18554,
+      "pt": 96
+    }
+  },
   "push": {
     "_comment": "zmedia-fusion RTP-PS 收流目标（方案B）+ 检测坐标上报端点。port=0 时只打日志。",
     "host": "127.0.0.1",

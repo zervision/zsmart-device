@@ -371,11 +371,89 @@ bool parse_webrtc(const Json::Value& object, const char* where,
     return true;
 }
 
+bool parse_string_list(const Json::Value& object, const char* where, const char* field,
+                       const std::vector<std::string>& defaults,
+                       std::vector<std::string>& out, std::string& error)
+{
+    out = defaults;
+    if (!object.isObject() || !object.isMember(field)) {
+        return true;
+    }
+    const Json::Value& arr = object[field];
+    if (!arr.isArray()) {
+        error = std::string(where) + "." + field + " must be an array of strings";
+        return false;
+    }
+    out.clear();
+    for (const auto& item : arr) {
+        if (!item.isString() || item.asString().empty()) {
+            error = std::string(where) + "." + field + "[] must be a non-empty string";
+            return false;
+        }
+        out.push_back(item.asString());
+    }
+    if (out.empty() || out.size() > 4) {
+        error = std::string(where) + "." + field + " must contain 1..4 entries";
+        return false;
+    }
+    return true;
+}
+
+bool parse_signaling_engine(const Json::Value& object, const char* where,
+                            SignalingEngineConfig& engine, std::string& error)
+{
+    if (!object.isObject()) {
+        error = std::string(where) + " must be an object";
+        return false;
+    }
+    return optional_string(object, where, "url", "http://127.0.0.1:18090",
+                           engine.url, error) &&
+        optional_string(object, where, "secret", "", engine.secret, error) &&
+        optional_string(object, where, "app", "live", engine.app, error) &&
+        optional_string(object, where, "stream", "main", engine.stream, error) &&
+        optional_int(object, where, "rtp_port", 18554, engine.rtp_port, error) &&
+        optional_int(object, where, "pt", 96, engine.payload_type, error);
+}
+
+bool parse_signaling(const Json::Value& object, const char* where,
+                     SignalingConfig& sig, std::string& error)
+{
+    if (!object.isObject()) {
+        error = std::string(where) + " must be an object";
+        return false;
+    }
+    if (!optional_bool(object, where, "enable", false, sig.enable, error) ||
+        !optional_string(object, where, "url", "", sig.url, error) ||
+        !optional_string(object, where, "token", "", sig.token, error) ||
+        !optional_string(object, where, "device_id", "door-1", sig.device_id, error) ||
+        !optional_string(object, where, "app", "live", sig.app, error) ||
+        !parse_string_list(object, where, "streams", {"main"}, sig.streams, error) ||
+        !optional_string(object, where, "video_codec", "h264", sig.video_codec, error) ||
+        !optional_string(object, where, "audio_codec", "opus", sig.audio_codec, error) ||
+        !optional_string(object, where, "caps_json", "", sig.caps_json, error) ||
+        !optional_bool(object, where, "ai_detect", true, sig.ai_detect, error) ||
+        !optional_int(object, where, "heartbeat_sec", 0, sig.heartbeat_sec, error) ||
+        !optional_bool(object, where, "tls_verify", false, sig.tls_verify, error) ||
+        !optional_string(object, where, "ca_file", "", sig.ca_file, error)) {
+        return false;
+    }
+    if (object.isMember("engine")) {
+        const std::string ew = std::string(where) + ".engine";
+        if (!parse_signaling_engine(object["engine"], ew.c_str(), sig.engine, error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool validate_config(const RuntimeConfig& config, std::string& error)
 {
     const bool supported_signaling =
         config.webrtc.signaling_url.rfind("ws://", 0) == 0 ||
         config.webrtc.signaling_url.rfind("wss://", 0) == 0;
+    const bool supported_zsig_url =
+        config.signaling.url.rfind("ws://", 0) == 0 ||
+        config.signaling.url.rfind("wss://", 0) == 0;
     const auto& main = config.streams.main;
     const auto& sub = config.streams.sub;
     const auto& ai = config.streams.ai;
@@ -423,7 +501,24 @@ bool validate_config(const RuntimeConfig& config, std::string& error)
           config.record.max_bytes_mb < 0 ||
           config.record.max_bytes_mb > 8192 ||
           (!config.record.upload_url.empty() &&
-           config.record.upload_url.rfind("http://", 0) != 0)))) {
+           config.record.upload_url.rfind("http://", 0) != 0))) ||
+        (config.signaling.enable &&
+         (!supported_zsig_url ||
+          config.signaling.url.empty() ||
+          config.signaling.url.size() > 2048 ||
+          config.signaling.device_id.empty() ||
+          config.signaling.device_id.size() > 128 ||
+          config.signaling.app.empty() ||
+          config.signaling.streams.empty() ||
+          config.signaling.streams.size() > 4 ||
+          config.signaling.engine.url.rfind("http://", 0) != 0 ||
+          config.signaling.engine.url.size() > 512 ||
+          config.signaling.engine.app.empty() ||
+          config.signaling.engine.stream.empty() ||
+          config.signaling.engine.rtp_port < 1 ||
+          config.signaling.engine.rtp_port > 65535)) ||
+        config.signaling.heartbeat_sec < 0 ||
+        config.signaling.heartbeat_sec > 3600) {
         error = "configuration contains unsupported mode, URL, stream, or numeric value";
         return false;
     }
@@ -565,6 +660,10 @@ bool load_ipc_mini_json(const std::string& path, RuntimeConfig& config,
         return false;
     }
     if (!parse_webrtc(root["webrtc"], "webrtc", config.webrtc, error)) {
+        return false;
+    }
+    if (root.isMember("signaling") &&
+        !parse_signaling(root["signaling"], "signaling", config.signaling, error)) {
         return false;
     }
     return validate_config(config, error);
