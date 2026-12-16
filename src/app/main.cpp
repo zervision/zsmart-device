@@ -13,7 +13,9 @@
 #include "config/runtime_config.h"
 #include "hisilicon_pipeline.h"
 #include "transport/rtp_push_plugin.h"
+#include "transport/local_engine_push.h"
 #include "transport/detection_report.h"
+#include "signaling/signaling_plugin.h"
 #include "event/alarm_rule_plugin.h"
 #include "web/http_server.h"
 #include "web/config_api.h"
@@ -131,8 +133,7 @@ std::string find_config_directory(int argc, char** argv, const char* argv0)
     return "/opt/zsmart/etc";
 }
 
-/** 从配置的 push 段读取推流目标；缺失则用默认值（P0 仅日志用）。 */
-zsmart::transport::PushTarget load_push_target(const std::string& config_dir)
+/** 从配置的 push 段读取推流目标；缺失则用默认值（P0 仅日志用）。 */zsmart::transport::PushTarget load_push_target(const std::string& config_dir)
 {
     zsmart::transport::PushTarget target;
     const std::string path = config_dir + "/ipc_mini.json";
@@ -335,11 +336,48 @@ int main(int argc, char** argv)
         std::make_unique<device_adapter::HisiliconPipeline>(device));
 
     /* 传输：RTP-PS 推流到 zmedia-fusion（替代 KVS/WebRTC）。 */
-    const auto push = load_push_target(config_dir);
-    app.add_protocol(std::make_unique<transport::RtpPushPlugin>(push));
+    auto push = load_push_target(config_dir);
+    const auto& sig_cfg = runtime_config.signaling;
+    if (sig_cfg.enable) {
+        /* 按需模式：板端 RTP-PS 只推给本地媒体引擎，由引擎 WHIP 推到云端。 */
+        const std::string& eu = sig_cfg.engine.url;
+        const std::string scheme = "http://";
+        std::string host = "127.0.0.1";
+        if (eu.rfind(scheme, 0) == 0) {
+            const std::string rest = eu.substr(scheme.size());
+            const std::size_t cut = rest.find_first_of(":/");
+            if (cut != std::string::npos && cut > 0) {
+                host = rest.substr(0, cut);
+            } else if (!rest.empty() && cut == std::string::npos) {
+                host = rest;
+            }
+        }
+        push.host = host;
+        push.port = sig_cfg.engine.rtp_port;
+        push.app = sig_cfg.engine.app;
+        push.stream = sig_cfg.engine.stream;
+        const int sid = config::stream_id_from_name(sig_cfg.engine.stream);
+        if (sid >= 0) {
+            push.stream_id = sid;
+        }
+    }
+    auto rtp_owner = std::make_unique<transport::RtpPushPlugin>(push);
+    transport::RtpPushPlugin* rtp_plugin = rtp_owner.get();
+    if (sig_cfg.enable) {
+        rtp_owner->set_demand_mode(true);
+    }
+    app.add_protocol(std::move(rtp_owner));
 
-    /* 检测坐标上报（替代 KVS DataChannel）。 */
-    if (runtime_config.webrtc.send_detections) {
+    if (sig_cfg.enable) {
+        auto bridge = std::make_shared<transport::LocalEnginePushBridge>(
+            sig_cfg.engine,
+            [rtp_plugin](bool active) { rtp_plugin->set_active(active); });
+        app.add_protocol(
+            std::make_unique<signaling::SignalingPlugin>(sig_cfg, bridge));
+    }
+
+    /* 检测坐标上报：旧通道仅用于未启用信令的场景。 */
+    if (!sig_cfg.enable && runtime_config.webrtc.send_detections) {
         app.add_protocol(std::make_unique<transport::DetectionReportPlugin>(
             push.detect_host, push.detect_port, push.stream));
     }

@@ -54,11 +54,21 @@ else ()
     message(FATAL_ERROR "zbase not found under ${ZSMART_LIBS_ROOT}")
 endif ()
 if (EXISTS "${ZSMART_LIBS_ROOT}/znet/CMakeLists.txt")
-    # 设备端不需要 TLS 客户端；关闭 OpenSSL 依赖。
-    set(ZN_ENABLE_OPENSSL OFF CACHE BOOL "" FORCE)
+    # 统一 mbedtls：信令支持 wss://，TLS 由 znet 内置 mbedtls 提供。
+    set(ZN_ENABLE_TLS ON CACHE BOOL "" FORCE)
     add_subdirectory("${ZSMART_LIBS_ROOT}/znet" "${CMAKE_BINARY_DIR}/znet")
 else ()
     message(FATAL_ERROR "znet not found under ${ZSMART_LIBS_ROOT}")
+endif ()
+if (EXISTS "${ZSMART_LIBS_ROOT}/zjson/CMakeLists.txt")
+    add_subdirectory("${ZSMART_LIBS_ROOT}/zjson" "${CMAKE_BINARY_DIR}/zjson")
+else ()
+    message(FATAL_ERROR "zjson not found under ${ZSMART_LIBS_ROOT}")
+endif ()
+if (EXISTS "${ZSMART_LIBS_ROOT}/zsignal/CMakeLists.txt")
+    add_subdirectory("${ZSMART_LIBS_ROOT}/zsignal" "${CMAKE_BINARY_DIR}/zsignal")
+else ()
+    message(FATAL_ERROR "zsignal not found under ${ZSMART_LIBS_ROOT}")
 endif ()
 
 # ---------------------------------------------------------------------------
@@ -168,10 +178,12 @@ add_executable(zsmart-device
     src/media/media_source.cpp
     src/config/runtime_config.cpp
     src/transport/rtp_push_plugin.cpp
+    src/transport/local_engine_push.cpp
     src/transport/detection_report.cpp
     src/transport/ps_muxer.cpp
     src/transport/rtp_packetizer.cpp
     src/transport/udp_sender.cpp
+    src/signaling/signaling_plugin.cpp
     src/event/rules.cpp
     src/event/alarm_rule_plugin.cpp
     src/web/http_server.cpp
@@ -201,6 +213,8 @@ target_link_libraries(zsmart-device PRIVATE
     ${HISI_MPI_LIBS}
     freetype_prebuilt
     znet
+    zsignal
+    zjson
     jsoncpp
     -Wl,--end-group
     Threads::Threads
