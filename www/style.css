@@ -1,0 +1,44 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+body { display: flex; flex-direction: column; background: #f4f6f9; color: #1f2733; }
+
+.topbar {
+  display: flex; align-items: center; gap: 24px;
+  padding: 0 20px; height: 52px; background: #1f2a3a; color: #e8eef7;
+}
+.topbar .brand { font-weight: 700; letter-spacing: .5px; color: #57d1c9; }
+.topbar .dev { flex: 1; opacity: .85; font-size: 14px; }
+.topbar .stat { font-size: 13px; opacity: .8; }
+
+.layout { flex: 1; display: flex; min-height: 0; }
+
+.sidenav { width: 220px; background: #fff; border-right: 1px solid #e2e7ee; padding: 8px 0; overflow-y: auto; }
+.sidenav .item {
+  padding: 11px 18px; cursor: pointer; font-size: 14px; color: #33404f;
+  border-left: 3px solid transparent;
+}
+.sidenav .item:hover { background: #f0f4f9; }
+.sidenav .item.active { background: #e9f6f4; border-left-color: #17b3a3; color: #0c8577; font-weight: 600; }
+.sidenav .item.disabled { color: #b6bdc7; cursor: not-allowed; }
+.sidenav .group { padding: 14px 18px 6px; font-size: 12px; color: #9aa3af; }
+
+.content { flex: 1; padding: 22px 26px; overflow-y: auto; }
+.content h2 { margin: 0 0 18px; font-size: 18px; }
+
+.form { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px 22px; max-width: 980px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-size: 13px; color: #5a6572; }
+.field input, .field select, .field textarea {
+  padding: 7px 9px; border: 1px solid #d7dde6; border-radius: 6px; font-size: 14px; background: #fff;
+}
+.field textarea { min-height: 160px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+.field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: #17b3a3; }
+.field.wide { grid-column: 1 / -1; }
+.field .checkline { display: flex; align-items: center; gap: 8px; }
+
+.actions { margin-top: 22px; display: flex; align-items: center; gap: 14px; }
+button.primary { background: #17b3a3; color: #fff; border: 0; padding: 9px 22px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+button.primary:hover { background: #149c8e; }
+.msg { font-size: 13px; color: #0c8577; }
+.msg.err { color: #d9534f; }
+.hint { margin-top: 16px; font-size: 12px; color: #97a0ac; }

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>zsmart-device 管理台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">zsmart-device</div>
+    <div class="dev" id="devInfo">加载中…</div>
+    <div class="stat" id="statusInfo"></div>
+  </header>
+  <div class="layout">
+    <nav class="sidenav" id="nav"></nav>
+    <main class="content">
+      <h2 id="sectionTitle"></h2>
+      <div id="form" class="form"></div>
+      <div class="actions">
+        <button id="saveBtn" class="primary">保存</button>
+        <span id="saveMsg" class="msg"></span>
+      </div>
+      <p class="hint">提示：结构性配置（传感器/编码/流）保存后需重启进程生效。</p>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

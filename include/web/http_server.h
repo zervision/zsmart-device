@@ -1,0 +1,68 @@
+#pragma once
+
+#include <atomic>
+#include <functional>
+#include <map>
+#include <string>
+#include <thread>
+
+namespace zsmart::web {
+
+struct HttpRequest {
+    std::string method;
+    std::string path;    /* 不含 query */
+    std::string query;
+    std::map<std::string, std::string> headers; /* key 小写 */
+    std::string body;
+
+    std::string header(const std::string& name) const
+    {
+        auto it = headers.find(name);
+        return it == headers.end() ? std::string() : it->second;
+    }
+};
+
+struct HttpResponse {
+    int status{200};
+    std::string content_type{"application/json; charset=utf-8"};
+    std::string body;
+};
+
+/* 返回 true 表示已处理（用 resp）；false 则回落静态文件。 */
+using ApiHandler = std::function<bool(const HttpRequest&, HttpResponse&)>;
+
+/**
+ * 极简内嵌 HTTP 服务器（单线程顺序处理，Connection: close）。
+ * 面向设备本地管理台：并发极低、内存占用小（无 per-request 线程）。
+ */
+class HttpServer {
+public:
+    struct Options {
+        std::string host{"0.0.0.0"};
+        int port{80};
+        std::string www_root;   /* 静态根目录 */
+    };
+
+    HttpServer(Options opts, ApiHandler api);
+    ~HttpServer();
+
+    HttpServer(const HttpServer&) = delete;
+    HttpServer& operator=(const HttpServer&) = delete;
+
+    bool start();
+    void stop();
+    bool running() const { return running_.load(); }
+
+private:
+    void run();
+    bool handle_connection(int fd);
+    bool serve_static(const HttpRequest& req, HttpResponse& resp);
+
+    Options opts_;
+    ApiHandler api_;
+    int listen_fd_{-1};
+    std::atomic<bool> running_{false};
+    std::thread thread_;
+};
+
+} // namespace zsmart::web

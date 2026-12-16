@@ -1,0 +1,328 @@
+#include "web/http_server.h"
+
+#include <zn/util/log.h>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+namespace zsmart::web {
+namespace {
+
+constexpr size_t kMaxHeader = 16 * 1024;
+constexpr size_t kMaxBody = 256 * 1024;
+constexpr size_t kMaxStaticFile = 8 * 1024 * 1024;
+
+std::string lower(std::string s)
+{
+    for (auto& c : s) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return s;
+}
+
+std::string trim(const std::string& s)
+{
+    size_t a = 0, b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t')) ++a;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r')) --b;
+    return s.substr(a, b - a);
+}
+
+const char* content_type_for(const std::string& path)
+{
+    auto ends = [&](const char* ext) {
+        const size_t n = std::strlen(ext);
+        return path.size() >= n &&
+               path.compare(path.size() - n, n, ext) == 0;
+    };
+    if (ends(".html")) return "text/html; charset=utf-8";
+    if (ends(".js")) return "application/javascript; charset=utf-8";
+    if (ends(".css")) return "text/css; charset=utf-8";
+    if (ends(".json")) return "application/json; charset=utf-8";
+    if (ends(".svg")) return "image/svg+xml";
+    if (ends(".png")) return "image/png";
+    if (ends(".ico")) return "image/x-icon";
+    if (ends(".woff2")) return "font/woff2";
+    return "application/octet-stream";
+}
+
+const char* reason_phrase(int status)
+{
+    switch (status) {
+    case 200: return "OK";
+    case 204: return "No Content";
+    case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 500: return "Internal Server Error";
+    default:  return "OK";
+    }
+}
+
+bool send_all(int fd, const char* data, size_t len)
+{
+    size_t off = 0;
+    while (off < len) {
+        const ssize_t n = ::send(fd, data + off, len - off, 0);
+        if (n <= 0) {
+            return false;
+        }
+        off += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+/* 解析请求头块（不含 body）。 */
+bool parse_request(const std::string& head, HttpRequest& req)
+{
+    std::istringstream ss(head);
+    std::string line;
+    if (!std::getline(ss, line)) {
+        return false;
+    }
+    if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+    }
+    /* METHOD SP TARGET SP VERSION */
+    const size_t sp1 = line.find(' ');
+    const size_t sp2 = line.rfind(' ');
+    if (sp1 == std::string::npos || sp2 == std::string::npos || sp2 <= sp1) {
+        return false;
+    }
+    req.method = line.substr(0, sp1);
+    std::string target = line.substr(sp1 + 1, sp2 - sp1 - 1);
+    const size_t q = target.find('?');
+    if (q != std::string::npos) {
+        req.path = target.substr(0, q);
+        req.query = target.substr(q + 1);
+    } else {
+        req.path = target;
+    }
+    while (std::getline(ss, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            break;
+        }
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos) {
+            continue;
+        }
+        req.headers[lower(trim(line.substr(0, colon)))] = trim(line.substr(colon + 1));
+    }
+    return true;
+}
+
+} // namespace
+
+HttpServer::HttpServer(Options opts, ApiHandler api)
+    : opts_(std::move(opts)), api_(std::move(api))
+{
+}
+
+HttpServer::~HttpServer()
+{
+    stop();
+}
+
+bool HttpServer::start()
+{
+    if (running_.load()) {
+        return true;
+    }
+    listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd_ < 0) {
+        zn_error("[web] socket() failed");
+        return false;
+    }
+    int one = 1;
+    ::setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+    struct sockaddr_in addr {};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(opts_.port));
+    if (opts_.host.empty() || opts_.host == "0.0.0.0") {
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    } else if (::inet_pton(AF_INET, opts_.host.c_str(), &addr.sin_addr) != 1) {
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    }
+    if (::bind(listen_fd_, reinterpret_cast<struct sockaddr*>(&addr),
+               sizeof(addr)) < 0) {
+        zn_error("[web] bind port %d failed", opts_.port);
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+        return false;
+    }
+    if (::listen(listen_fd_, 16) < 0) {
+        zn_error("[web] listen failed");
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+        return false;
+    }
+    running_.store(true);
+    thread_ = std::thread([this] { run(); });
+    zn_info("[web] listening on %s:%d www=%s", opts_.host.c_str(), opts_.port,
+            opts_.www_root.c_str());
+    return true;
+}
+
+void HttpServer::stop()
+{
+    if (!running_.exchange(false)) {
+        return;
+    }
+    if (listen_fd_ >= 0) {
+        ::shutdown(listen_fd_, SHUT_RDWR);
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+    }
+    if (thread_.joinable()) {
+        thread_.join();
+    }
+    zn_info("[web] stopped");
+}
+
+void HttpServer::run()
+{
+    while (running_.load()) {
+        struct sockaddr_in peer {};
+        socklen_t plen = sizeof(peer);
+        const int fd = ::accept(listen_fd_,
+                                reinterpret_cast<struct sockaddr*>(&peer), &plen);
+        if (fd < 0) {
+            if (!running_.load()) {
+                break;
+            }
+            continue;
+        }
+        struct timeval tv {};
+        tv.tv_sec = 5;
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        handle_connection(fd);
+        ::close(fd);
+    }
+}
+
+bool HttpServer::handle_connection(int fd)
+{
+    std::string buf;
+    buf.reserve(kMaxHeader);
+    char tmp[4096];
+    size_t head_end = std::string::npos;
+    while (head_end == std::string::npos) {
+        const ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+        if (n <= 0) {
+            return false;
+        }
+        buf.append(tmp, static_cast<size_t>(n));
+        head_end = buf.find("\r\n\r\n");
+        if (head_end == std::string::npos && buf.size() > kMaxHeader) {
+            return false;
+        }
+    }
+
+    HttpRequest req;
+    if (!parse_request(buf.substr(0, head_end), req)) {
+        return false;
+    }
+
+    /* 读取 body（按 Content-Length） */
+    size_t content_len = 0;
+    {
+        const std::string cl = req.header("content-length");
+        if (!cl.empty()) {
+            content_len = static_cast<size_t>(std::strtoul(cl.c_str(), nullptr, 10));
+            if (content_len > kMaxBody) {
+                content_len = kMaxBody;
+            }
+        }
+    }
+    std::string body = buf.substr(head_end + 4);
+    while (body.size() < content_len) {
+        const ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+        if (n <= 0) {
+            break;
+        }
+        body.append(tmp, static_cast<size_t>(n));
+    }
+    if (body.size() > content_len) {
+        body.resize(content_len);
+    }
+    req.body = std::move(body);
+
+    HttpResponse resp;
+    bool handled = false;
+    if (req.path.rfind("/api/", 0) == 0 || req.path == "/api") {
+        handled = api_ ? api_(req, resp) : false;
+        if (!handled) {
+            resp.status = 404;
+            resp.body = "{\"code\":-1,\"msg\":\"unknown api\"}";
+        }
+    } else {
+        handled = serve_static(req, resp);
+        if (!handled) {
+            resp.status = 404;
+            resp.content_type = "text/plain; charset=utf-8";
+            resp.body = "not found";
+        }
+    }
+
+    std::string out;
+    out.reserve(128 + resp.body.size());
+    char head[256];
+    std::snprintf(head, sizeof(head),
+                  "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+                  "Connection: close\r\nCache-Control: no-cache\r\n\r\n",
+                  resp.status, reason_phrase(resp.status),
+                  resp.content_type.c_str(), resp.body.size());
+    out += head;
+    out += resp.body;
+    return send_all(fd, out.data(), out.size());
+}
+
+bool HttpServer::serve_static(const HttpRequest& req, HttpResponse& resp)
+{
+    std::string path = req.path;
+    if (path.empty() || path == "/") {
+        path = "/index.html";
+    }
+    if (path.find("..") != std::string::npos) {
+        return false;
+    }
+    const std::string full = opts_.www_root + path;
+    struct stat st {};
+    if (::stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        return false;
+    }
+    if (static_cast<size_t>(st.st_size) > kMaxStaticFile) {
+        resp.status = 500;
+        resp.body = "{}";
+        return true;
+    }
+    std::ifstream in(full, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    resp.status = 200;
+    resp.content_type = content_type_for(full);
+    resp.body = ss.str();
+    return true;
+}
+
+} // namespace zsmart::web
