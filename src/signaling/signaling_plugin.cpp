@@ -1,0 +1,225 @@
+#include "signaling/signaling_plugin.h"
+
+#include "media/detection.h"
+
+#include <zn/util/log.h>
+
+#include <cstdio>
+#include <utility>
+
+namespace zsmart::signaling {
+
+SignalingPlugin::SignalingPlugin(ipc_mini::config::SignalingConfig config,
+                                 std::shared_ptr<zsmart::transport::IMediaPushBridge> bridge)
+    : config_(std::move(config)), bridge_(std::move(bridge))
+{
+}
+
+SignalingPlugin::~SignalingPlugin()
+{
+    stop();
+}
+
+int SignalingPlugin::cb_push_start(void* user, const char* stream, const char* whip_url,
+                                   const char* token, int ai_detect)
+{
+    auto* self = static_cast<SignalingPlugin*>(user);
+    if (!self || !self->bridge_ || !stream) {
+        return -1;
+    }
+    zn_info("[signaling] stream.start stream=%s whip=%s ai=%d", stream,
+            whip_url ? whip_url : "", ai_detect ? 1 : 0);
+    self->bridge_->push_start(stream, whip_url ? whip_url : "", token ? token : "",
+                              ai_detect != 0);
+    return 0;
+}
+
+int SignalingPlugin::cb_push_stop(void* user, const char* stream, const char* reason)
+{
+    auto* self = static_cast<SignalingPlugin*>(user);
+    if (!self || !self->bridge_ || !stream) {
+        return -1;
+    }
+    zn_info("[signaling] stream.stop stream=%s reason=%s", stream, reason ? reason : "");
+    self->bridge_->push_stop(stream, reason ? reason : "");
+    return 0;
+}
+
+int SignalingPlugin::cb_control(void* user, const char* ref, const char* channel,
+                                const char* payload_json)
+{
+    auto* self = static_cast<SignalingPlugin*>(user);
+    if (!self) {
+        return -1;
+    }
+    const std::string rf = ref ? ref : "";
+    const std::string ch = channel ? channel : "";
+    const std::string pl = payload_json ? payload_json : "{}";
+    if (self->control_handler_) {
+        return self->control_handler_(self->client_, rf, ch, pl) ? 0 : -1;
+    }
+    zn_info("[signaling] control.request channel=%s payload=%s (unsupported)", ch.c_str(),
+            pl.c_str());
+    return -1;
+}
+
+void SignalingPlugin::cb_ai_subscribe(void* user, const char* stream, int enabled)
+{
+    auto* self = static_cast<SignalingPlugin*>(user);
+    if (!self) {
+        return;
+    }
+    self->ai_subscribed_.store(enabled ? 1 : 0);
+    zn_info("[signaling] ai.subscribe stream=%s enabled=%d", stream ? stream : "",
+            enabled ? 1 : 0);
+}
+
+void SignalingPlugin::cb_turn_credentials(void* user, const char* username, const char* password,
+                                          const char* realm, int ttl)
+{
+    (void)user;
+    zn_info("[signaling] turn.credentials user=%s realm=%s ttl=%d", username ? username : "",
+            realm ? realm : "", ttl);
+    (void)password;
+}
+
+void SignalingPlugin::cb_connected(void* user, const char* session_id, int heartbeat_sec)
+{
+    (void)user;
+    zn_info("[signaling] connected session=%s heartbeat=%ds", session_id ? session_id : "",
+            heartbeat_sec);
+}
+
+void SignalingPlugin::cb_disconnected(void* user, int code, const char* reason)
+{
+    (void)user;
+    zn_warn("[signaling] disconnected code=%d reason=%s", code, reason ? reason : "");
+}
+
+bool SignalingPlugin::start(const ipc_mini::core::ProtocolContext& context)
+{
+    if (running_.load()) {
+        return true;
+    }
+    context_ = context;
+
+    zsig_media_ops ops {};
+    ops.user = this;
+    ops.push_start = &SignalingPlugin::cb_push_start;
+    ops.push_stop = &SignalingPlugin::cb_push_stop;
+    ops.control = &SignalingPlugin::cb_control;
+    ops.on_ai_subscribe = &SignalingPlugin::cb_ai_subscribe;
+    ops.on_turn_credentials = &SignalingPlugin::cb_turn_credentials;
+    ops.on_connected = &SignalingPlugin::cb_connected;
+    ops.on_disconnected = &SignalingPlugin::cb_disconnected;
+
+    const char* streams[ZSIG_MAX_STREAMS] = {nullptr};
+    int stream_count = 0;
+    for (const auto& s : config_.streams) {
+        if (stream_count >= ZSIG_MAX_STREAMS) {
+            break;
+        }
+        streams[stream_count++] = s.c_str();
+    }
+    if (stream_count == 0) {
+        streams[stream_count++] = config_.engine.stream.c_str();
+    }
+
+    zsig_client_config zc {};
+    zc.url = config_.url.c_str();
+    zc.token = config_.token.empty() ? nullptr : config_.token.c_str();
+    zc.device_id = config_.device_id.c_str();
+    zc.app = config_.app.c_str();
+    for (int i = 0; i < ZSIG_MAX_STREAMS; ++i) {
+        zc.streams[i] = nullptr;
+    }
+    for (int i = 0; i < stream_count && i < ZSIG_MAX_STREAMS; ++i) {
+        zc.streams[i] = streams[i];
+    }
+    zc.stream_count = stream_count;
+    zc.caps_json = config_.caps_json.empty() ? nullptr : config_.caps_json.c_str();
+    zc.video_codec = config_.video_codec.c_str();
+    zc.audio_codec = config_.audio_codec.c_str();
+    zc.ai_detect = config_.ai_detect ? 1 : 0;
+    zc.heartbeat_sec = config_.heartbeat_sec;
+    zc.tls_verify = config_.tls_verify ? 1 : 0;
+    zc.ca_file = config_.ca_file.empty() ? nullptr : config_.ca_file.c_str();
+
+    client_ = zsig_client_create(&zc, &ops);
+    if (!client_) {
+        zn_error("[signaling] client create failed url=%s", config_.url.c_str());
+        return false;
+    }
+    if (zsig_client_start(client_) != ZSIG_OK) {
+        zn_error("[signaling] client start failed url=%s", config_.url.c_str());
+        zsig_client_destroy(&client_);
+        client_ = nullptr;
+        return false;
+    }
+    if (context_.detection_source && config_.ai_detect) {
+        detect_sub_ = context_.detection_source->subscribe(
+            [this](const ipc_mini::media::DetectionResult& result) {
+                on_detection(result);
+            });
+    }
+    running_.store(true);
+    zn_info("[signaling] started url=%s device_id=%s app=%s streams=%d ai_detect=%d",
+            config_.url.c_str(), config_.device_id.c_str(), config_.app.c_str(),
+            stream_count, config_.ai_detect ? 1 : 0);
+    return true;
+}
+
+void SignalingPlugin::stop()
+{
+    if (!running_.exchange(false)) {
+        return;
+    }
+    if (context_.detection_source && detect_sub_) {
+        context_.detection_source->unsubscribe(detect_sub_);
+    }
+    detect_sub_ = 0;
+    if (client_) {
+        zsig_client_destroy(&client_);
+        client_ = nullptr;
+    }
+    if (bridge_) {
+        bridge_->shutdown();
+    }
+    zn_info("[signaling] stopped");
+}
+
+std::string SignalingPlugin::build_detect_json(
+    const ipc_mini::media::DetectionResult& r) const
+{
+    std::string s;
+    s.reserve(128 + r.boxes.size() * 96);
+    char head[128];
+    std::snprintf(head, sizeof(head), "{\"pts_ms\":%lld,\"w\":%d,\"h\":%d,\"objs\":[",
+                  (long long)r.pts_ms, r.frame_width, r.frame_height);
+    s += head;
+    for (std::size_t i = 0; i < r.boxes.size(); ++i) {
+        const auto& b = r.boxes[i];
+        char one[160];
+        std::snprintf(one, sizeof(one),
+                      "%s{\"cls\":%d,\"s\":%.3f,\"x\":%.4f,\"y\":%.4f,\"bw\":%.4f,"
+                      "\"bh\":%.4f}",
+                      i ? "," : "", b.class_id, b.score, b.x, b.y, b.w, b.h);
+        s += one;
+    }
+    s += "]}";
+    return s;
+}
+
+void SignalingPlugin::on_detection(const ipc_mini::media::DetectionResult& result)
+{
+    if (!running_.load() || !client_) {
+        return;
+    }
+    const std::string stream =
+        config_.streams.empty() ? config_.engine.stream : config_.streams.front();
+    const std::string json = build_detect_json(result);
+    /* 客户端内部按服务端 ai.subscribe 状态门控并节流，未订阅时返回 STATE。 */
+    (void)zsig_client_send_detect(client_, stream.c_str(), json.c_str());
+}
+
+} // namespace zsmart::signaling
