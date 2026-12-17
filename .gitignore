@@ -1,0 +1,84 @@
+# ─── 构建输出 / 中间目录 ─────────────────────────────────────
+/build/
+/build[0-9]*/
+build-*/
+/out/
+/out-*/
+cmake-build-*/
+/install/
+_install/
+
+# ─── CMake 生成 ──────────────────────────────────────────────
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+*.cmake.stamp
+.ninja_deps
+.ninja_log
+*.ninja
+Testing/
+CMakeUserPresets.json
+.cmake/
+
+# ─── 编译中间产物 ────────────────────────────────────────────
+*.o
+*.obj
+*.d
+*.dep
+*.gch
+*.pch
+*.gcno
+*.gcda
+*.profraw
+*.a
+*.so
+*.so.*
+*.dylib
+*.dSYM/
+*.map
+*.lst
+*.su
+.deps/
+.libs/
+libtool
+*.lo
+*.la
+# 3rdpart 里的预编译静态库必须入库
+!3rdpart/**/*.a
+
+# ─── 可执行文件（根目录裸名；build/ 内的产物已整体忽略）──────
+/zsmart-device
+*.exe
+*.bin
+*.elf
+*.hex
+*.out
+
+# ─── 板端部署暂存 / NFS 拷贝目录 ─────────────────────────────
+/deploy/
+/nfs/
+/zsd/
+
+# ─── 日志 / 运行产物 ─────────────────────────────────────────
+*.log
+*.pid
+# core dump：只匹配根目录裸 core 与 core.<pid>，避免误伤 core 源码目录
+/core
+core.[0-9]*
+*.stackdump
+
+# ─── 编辑器 / 系统杂物 ───────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.tmp
+*.bak
+*.orig
+*.rej
+*~
+.DS_Store
+Thumbs.db
