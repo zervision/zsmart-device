@@ -1,6 +1,7 @@
 #include "dev_chn.h"
 #include "dev_aplay.h"
 #include "dev_log.h"
+#include "dev_scene_iq.h"
 
 namespace hisilicon{namespace dev{
 
@@ -225,6 +226,10 @@ namespace hisilicon{namespace dev{
         g_chns[m_chn] = shared_from_this();
         m_sub_stream_running = false;
         m_is_start = true;
+
+        // 下发厂商 IQ 参数并启动 scene_auto 动态调优（须在 venc chn0 创建之后，
+        // static_venc 会操作 venc chn0；失败不阻断出流）。
+        scene_iq::start(0);
         return true;
     }
 

@@ -521,8 +521,8 @@ namespace hisilicon{namespace dev{
             return false;
         }
 
-        // 下发厂商 IQ 参数并启动 scene_auto 动态调优（失败不阻断出流）。
-        scene_iq::start(m_pipes[0]);
+        // scene_auto 需等编码通道就绪后再启动（static_venc 会操作 venc chn0），
+        // 由 chn::start 在 venc 启动成功后调用 scene_iq::start()。
 
         m_is_start = true;
         return true;
