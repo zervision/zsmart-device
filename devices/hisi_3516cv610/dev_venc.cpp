@@ -231,6 +231,20 @@ namespace hisilicon{namespace dev{
             }
             buf += 4;
             len -= 4;
+            /* pstream->len 有时上报为整个 aenc 缓冲大小（远大于单帧），
+             * 直接当作一帧会撑爆下游 gop_queue。按采样率把单帧钳到 20ms：
+             * G711 = 1 字节/采样，expected = sample_rate/1000*20*chn。
+             * aenc 固定 8kHz 单声道 point_num=160 -> 160 字节/20ms。 */
+            const uint32_t sr = g_aenc_ptr->sample_rate();
+            const uint8_t ch = g_aenc_ptr->chn_cnt() ? g_aenc_ptr->chn_cnt() : 1;
+            if (sr >= 8000 && sr <= 48000) {
+                int32_t expected = static_cast<int32_t>(sr / 1000u * 20u * ch);
+                if (expected > 0 && len > expected) {
+                    len = expected;
+                }
+            } else if (len > 640) {
+                len = 640;
+            }
         }
         static std::atomic<unsigned> aenc_n{0};
         if (++aenc_n == 1) {
@@ -296,9 +310,11 @@ namespace hisilicon{namespace dev{
             {
                 if(g_aenc_ptr->get_stream(&aenc_stream,TD_TRUE))
                 {
-                    for(auto it = g_vencs.begin(); it != g_vencs.end(); it++)
+                    /* 音频帧由所有 venc 共享：只向首个 venc 推送一次，
+                     * 否则多路 venc 会把同一帧重复上报（音频翻倍/错乱）。 */
+                    if(!g_vencs.empty())
                     {
-                        (*it)->process_audio_stream(&aenc_stream);
+                        g_vencs.front()->process_audio_stream(&aenc_stream);
                     }
                     g_aenc_ptr->release_stream(&aenc_stream);
                 }
