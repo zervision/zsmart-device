@@ -29,6 +29,8 @@ private:
                  int64_t pts_ms, std::vector<uint8_t>& out);
 
     uint32_t scr_seq_{0};
+    /* 最近一次音频编码类型（PSM 里声明用，默认 G711U）。 */
+    ipc_mini::media::Codec audio_codec_{ipc_mini::media::Codec::G711U};
 };
 
 } // namespace zsmart::transport
