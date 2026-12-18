@@ -1,6 +1,7 @@
 'use strict';
 
 import { PREVIEW, NAV_GROUPS, findSection, configSections } from './schema.js';
+import { createPlayer } from './preview.js';
 
 const state = {
   config: null,      /* 当前编辑中的配置对象 */
@@ -10,6 +11,7 @@ const state = {
   currentId: PREVIEW.id,
   eventsError: '',   /* 事件规则 JSON 编辑器当前错误 */
   controls: [],      /* 当前页面的字段控件集合 */
+  player: null,      /* 实时预览播放器实例（离开页面时销毁） */
 };
 
 /* ---- 工具 ---- */
@@ -323,18 +325,34 @@ function renderConfigSection(body, section) {
 }
 
 function renderPreview(body) {
-  const card = el('section', 'card preview-card');
-  const ph = el('div', 'preview-ph');
-  ph.appendChild(el('div', 'ph-icon', '▶'));
-  ph.appendChild(el('div', 'ph-title', '实时预览尚未接入'));
-  ph.appendChild(el('p', 'ph-desc',
-    '本机不再内置 WebRTC 传输栈，实时画面将由 zeroo-media-fusion 的 WebRTC 预览提供（后续版本接入）。'));
-
   const w = (state.config && state.config.webrtc) || {};
+  const ready = !!(w.enable && w.signaling_url);
+  if (!ready) {
+    const card = el('section', 'card preview-card');
+    const ph = el('div', 'preview-ph');
+    ph.appendChild(el('div', 'ph-icon', '▶'));
+    ph.appendChild(el('div', 'ph-title', '实时预览未启用'));
+    ph.appendChild(el('p', 'ph-desc',
+      w.enable
+        ? '尚未填写信令地址（webrtc.signaling_url），无法连接云端预览。'
+        : 'WebRTC 预览当前处于关闭状态；启用并填写信令地址后即可在此页观看实时画面。'));
+    const btn = el('button', 'ghost', '前往 WebRTC 预览配置');
+    btn.type = 'button';
+    btn.onclick = () => selectSection('webrtc');
+    ph.appendChild(btn);
+    card.appendChild(ph);
+    body.appendChild(card);
+    return;
+  }
+
+  /* 实时播放器：WS 信令订阅 + P2P 直连（失败回退 WHEP） */
+  state.player = createPlayer(body, state.config);
+
+  /* 预览链路摘要 */
+  const card = el('section', 'card');
   const info = el('div', 'kv-list');
   const previewName = { main: '主码流', sub: '子码流', ai: 'AI' }[w.preview] || w.preview || '—';
   const rows = [
-    ['启用', w.enable ? '是' : '否'],
     ['信令地址', w.signaling_url || '（未配置）'],
     ['房间 / 设备标识', w.room || '（未配置）'],
     ['预览流', previewName],
@@ -345,14 +363,7 @@ function renderPreview(body) {
     r.appendChild(el('span', 'v', String(v)));
     info.appendChild(r);
   });
-  ph.appendChild(info);
-
-  const btn = el('button', 'ghost', '前往 WebRTC 预览配置');
-  btn.type = 'button';
-  btn.onclick = () => selectSection('webrtc');
-  ph.appendChild(btn);
-
-  card.appendChild(ph);
+  card.appendChild(info);
   body.appendChild(card);
 }
 
@@ -402,6 +413,10 @@ function renderSection() {
   const { section, group } = findSection(state.currentId);
   const body = document.getElementById('body');
   const bar = document.getElementById('savebar');
+  if (state.player) {
+    state.player.destroy();
+    state.player = null;
+  }
   body.innerHTML = '';
   state.controls = [];
   state.eventsError = '';
