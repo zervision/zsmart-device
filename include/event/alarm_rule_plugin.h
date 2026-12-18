@@ -27,6 +27,8 @@ public:
 
     bool start(const ipc_mini::core::ProtocolContext& context) override;
     void stop() override;
+    /** 热更新规则（清空跟踪状态，后续检测按新规则判定）。 */
+    void update_rules(std::vector<Rule> rules);
 
 private:
     struct Track {

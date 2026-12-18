@@ -70,6 +70,19 @@ bool AlarmRulePlugin::start(const ipc_mini::core::ProtocolContext& context)
     return true;
 }
 
+void AlarmRulePlugin::update_rules(std::vector<Rule> rules)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    rules_ = std::move(rules);
+    tracks_.clear();
+    zn_info("[alarm] rules updated: %zu", rules_.size());
+    for (const auto& r : rules_) {
+        zn_info("[alarm]   rule '%s' type=%s dwell=%dms dir=%d classes=%zu",
+                r.name.c_str(), rule_type_name(r.type), r.min_dwell_ms,
+                r.direction, r.classes.size());
+    }
+}
+
 void AlarmRulePlugin::on_detection(
     const ipc_mini::media::DetectionResult& result)
 {

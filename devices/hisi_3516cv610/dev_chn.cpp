@@ -320,6 +320,70 @@ namespace hisilicon{namespace dev{
         return success;
     }
 
+    bool chn::set_encoder_rc(int32_t stream_id,int32_t bitrate_kbps,int32_t fps)
+    {
+        if(!m_is_start)
+        {
+            return false;
+        }
+        std::shared_ptr<venc> v;
+        if(stream_id == MAIN_STREAM_ID)
+        {
+            v = m_venc_main_ptr;
+        }
+        else if(stream_id == SUB_STREAM_ID)
+        {
+            v = m_venc_sub_ptr;
+        }
+        if(!v)
+        {
+            return false;
+        }
+        return v->update_rc(bitrate_kbps,fps);
+    }
+
+    bool chn::set_time_osd(int32_t stream_id,const time_osd_options& osd)
+    {
+        if(!m_is_start)
+        {
+            return false;
+        }
+        std::shared_ptr<venc> v;
+        std::shared_ptr<osd_date>* slot = nullptr;
+        if(stream_id == MAIN_STREAM_ID)
+        {
+            v = m_venc_main_ptr;
+            slot = &m_time_osd_main;
+        }
+        else if(stream_id == SUB_STREAM_ID)
+        {
+            v = m_venc_sub_ptr;
+            slot = &m_time_osd_sub;
+        }
+        if(!v || !slot)
+        {
+            return false;
+        }
+
+        if(*slot)
+        {
+            (*slot)->stop();
+            slot->reset();
+        }
+        if(!osd.enable)
+        {
+            return true;
+        }
+        auto created = std::make_shared<osd_date>(osd.x, osd.y, osd.font_size, v->venc_chn());
+        if(!created->start())
+        {
+            DEV_WRITE_LOG_ERROR("time osd restart failed on stream=%d", stream_id);
+            return false;
+        }
+        *slot = created;
+        return true;
+    }
+
     void chn::start_capture(bool enable)
     {
         if(enable)

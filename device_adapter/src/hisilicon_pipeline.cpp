@@ -28,7 +28,41 @@ media::Codec audio_codec_from_name(const std::string& name)
     return media::Codec::Unknown;
 }
 
+hisilicon::dev::time_osd_options to_time_osd(
+    const config::TimeOsdConfig& osd)
+{
+    hisilicon::dev::time_osd_options opt;
+    opt.enable = osd.enable;
+    opt.x = osd.x;
+    opt.y = osd.y;
+    opt.font_size = osd.font_size;
+    return opt;
+}
+
+bool osd_equal(const config::TimeOsdConfig& a, const config::TimeOsdConfig& b)
+{
+    return a.enable == b.enable && a.x == b.x && a.y == b.y &&
+        a.font_size == b.font_size;
+}
+
 } // namespace
+
+HisiliconPipelineOptions hisilicon_options_from_runtime_config(
+    const config::RuntimeConfig& config)
+{
+    HisiliconPipelineOptions device{};
+    device.lane_mode = static_cast<lane_divide_mode_t>(config.sensor.lane_mode);
+    device.sensor_width = config.sensor.width;
+    device.sensor_height = config.sensor.height;
+    device.sensor_fps = config.sensor.fps;
+    device.wdr_mode = config.sensor.wdr;
+    device.sensor_name = config.sensor.name;
+    device.streams = config.streams;
+    device.audio_enabled = config.audio.enable;
+    device.audio_microphone = config.audio.microphone;
+    device.audio_codec = config.audio.codec;
+    return device;
+}
 
 int HisiliconPipeline::ai_idle_stop_seconds() const
 {
@@ -51,6 +85,7 @@ bool HisiliconPipeline::start(const std::shared_ptr<media::MediaSource>& source)
     if (running_ || !source) {
         return false;
     }
+    source_ = source;
 
     /* IQ 参数目录交给设备层，VI/ISP 启动完成后会据此下发 scene_auto 参数。 */
     hisilicon::dev::scene_iq::set_dir(options_.iq_dir);
@@ -497,6 +532,231 @@ void HisiliconPipeline::stop_yolov8_locked()
     }
     yolov8_->stop();
     yolov8_.reset();
+}
+
+core::DeviceApplyResult HisiliconPipeline::apply_config(
+    const config::RuntimeConfig& config)
+{
+    core::DeviceApplyResult result;
+    std::lock_guard<std::mutex> apply_lock(apply_mutex_);
+
+    HisiliconPipelineOptions next =
+        hisilicon_options_from_runtime_config(config);
+    next.channel_id = options_.channel_id;
+    next.sys_flag = options_.sys_flag;
+    next.font_path = options_.font_path;
+    next.iq_dir = options_.iq_dir;
+
+    const HisiliconPipelineOptions& cur = options_;
+    const config::StreamsConfig& cs = cur.streams;
+    const config::StreamsConfig& ns = next.streams;
+
+    /* ---- 1. 需重启进程：VI/传感器初始化参数（保持旧值，不改写 options_） ---- */
+    auto need_restart = [&result](const char* name) {
+        result.need_restart.push_back(name);
+    };
+    if (cur.sensor_name != next.sensor_name) need_restart("sensor.name");
+    if (cur.lane_mode != next.lane_mode) need_restart("sensor.lane_mode");
+    if (cur.sensor_width != next.sensor_width) need_restart("sensor.width");
+    if (cur.sensor_height != next.sensor_height) need_restart("sensor.height");
+    if (cur.sensor_fps != next.sensor_fps) need_restart("sensor.fps");
+    if (cur.wdr_mode != next.wdr_mode) need_restart("sensor.wdr");
+    next.sensor_name = cur.sensor_name;
+    next.lane_mode = cur.lane_mode;
+    next.sensor_width = cur.sensor_width;
+    next.sensor_height = cur.sensor_height;
+    next.sensor_fps = cur.sensor_fps;
+    next.wdr_mode = cur.wdr_mode;
+
+    /* main 码流关闭无法热切换（管线以主码流为根），要求重启。 */
+    if (cs.main.enable != ns.main.enable) {
+        need_restart("streams.main.enable");
+        next.streams.main.enable = cs.main.enable;
+    }
+
+    /* ---- 2. 需进程内重启编码管线：编码器结构参数 ---- */
+    std::vector<std::string> restart_fields;
+    auto stream_restart = [&restart_fields](bool changed, const char* name) {
+        if (changed) {
+            restart_fields.push_back(name);
+        }
+    };
+    stream_restart(cs.main.start != ns.main.start, "streams.main.start");
+    stream_restart(cs.main.mode != ns.main.mode, "streams.main.encoder.mode");
+    stream_restart(cs.main.width != ns.main.width, "streams.main.encoder.width");
+    stream_restart(cs.main.height != ns.main.height, "streams.main.encoder.height");
+    stream_restart(cs.main.svc != ns.main.svc, "streams.main.encoder.svc");
+    stream_restart(cs.sub.enable != ns.sub.enable, "streams.sub.enable");
+    stream_restart(cs.sub.start != ns.sub.start, "streams.sub.start");
+    stream_restart(cs.sub.mode != ns.sub.mode, "streams.sub.encoder.mode");
+    stream_restart(cs.sub.width != ns.sub.width, "streams.sub.encoder.width");
+    stream_restart(cs.sub.height != ns.sub.height, "streams.sub.encoder.height");
+    stream_restart(cs.sub.svc != ns.sub.svc, "streams.sub.encoder.svc");
+    stream_restart(cs.ai.enable != ns.ai.enable, "streams.ai.enable");
+    stream_restart(cs.ai.start != ns.ai.start, "streams.ai.start");
+    stream_restart(cs.ai.engine != ns.ai.engine, "streams.ai.engine");
+    stream_restart(cs.ai.model != ns.ai.model, "streams.ai.model");
+    stream_restart(cs.ai.acl != ns.ai.acl, "streams.ai.acl");
+    stream_restart(cs.ai.width != ns.ai.width, "streams.ai.width");
+    stream_restart(cs.ai.height != ns.ai.height, "streams.ai.height");
+    stream_restart(cs.ai.fps != ns.ai.fps, "streams.ai.fps");
+    stream_restart(cs.ai.idle_stop_sec != ns.ai.idle_stop_sec,
+                   "streams.ai.idle_stop_sec");
+
+    /* ---- 3. 可在线生效：码率/帧率/OSD/音频 ---- */
+    const bool main_bitrate = cs.main.bitrate_kbps != ns.main.bitrate_kbps;
+    const bool main_fps = cs.main.fps != ns.main.fps;
+    const bool main_osd = !osd_equal(cs.main.osd, ns.main.osd);
+    const bool sub_bitrate = cs.sub.bitrate_kbps != ns.sub.bitrate_kbps;
+    const bool sub_fps = cs.sub.fps != ns.sub.fps;
+    const bool sub_osd = !osd_equal(cs.sub.osd, ns.sub.osd);
+    const bool audio_changed = cur.audio_enabled != next.audio_enabled ||
+        cur.audio_codec != next.audio_codec ||
+        cur.audio_microphone != next.audio_microphone;
+
+    auto record_live_names = [&result, &main_bitrate, &main_fps, &main_osd,
+                              &sub_bitrate, &sub_fps, &sub_osd]() {
+        if (main_bitrate) result.applied.push_back("streams.main.encoder.bitrate_kbps");
+        if (main_fps) result.applied.push_back("streams.main.encoder.fps");
+        if (main_osd) result.applied.push_back("streams.main.osd");
+        if (sub_bitrate) result.applied.push_back("streams.sub.encoder.bitrate_kbps");
+        if (sub_fps) result.applied.push_back("streams.sub.encoder.fps");
+        if (sub_osd) result.applied.push_back("streams.sub.osd");
+    };
+
+    if (!running_ || !encoded_channel_) {
+        /* 未运行：记录配置，下次 start 时生效。 */
+        options_ = next;
+        result.applied.insert(result.applied.end(),
+                              restart_fields.begin(), restart_fields.end());
+        record_live_names();
+        if (audio_changed) {
+            result.applied.push_back("audio");
+        }
+        return result;
+    }
+
+    if (!restart_fields.empty()) {
+        /* 进程内重建编码管线：保持 MediaSource 与协议插件存活，仅短暂断流。 */
+        const HisiliconPipelineOptions old = options_;
+        stop();
+        options_ = next;
+        if (!source_ || !start(source_)) {
+            options_ = old;
+            if (source_) {
+                start(source_);
+            }
+            result.ok = false;
+            result.error = "stream pipeline restart failed";
+            for (const auto& f : restart_fields) {
+                result.need_restart.push_back(f);
+            }
+            return result;
+        }
+        result.restarted.insert(result.restarted.end(),
+                                restart_fields.begin(), restart_fields.end());
+        record_live_names();
+        if (audio_changed) {
+            result.applied.push_back("audio");
+        }
+        return result;
+    }
+
+    /* 仅在线参数变更：逐项下发，失败的字段回退并标记 need_restart。 */
+    auto revert_main = [&]() {
+        next.streams.main.bitrate_kbps = cs.main.bitrate_kbps;
+        next.streams.main.fps = cs.main.fps;
+        next.streams.main.osd = cs.main.osd;
+    };
+    auto revert_sub = [&]() {
+        next.streams.sub.bitrate_kbps = cs.sub.bitrate_kbps;
+        next.streams.sub.fps = cs.sub.fps;
+        next.streams.sub.osd = cs.sub.osd;
+    };
+
+    if (main_bitrate || main_fps) {
+        if (encoded_channel_->set_encoder_rc(
+                MAIN_STREAM_ID, ns.main.bitrate_kbps, ns.main.fps)) {
+            if (main_bitrate) result.applied.push_back("streams.main.encoder.bitrate_kbps");
+            if (main_fps) result.applied.push_back("streams.main.encoder.fps");
+        } else {
+            result.ok = false;
+            need_restart("streams.main.encoder");
+            revert_main();
+        }
+    }
+    if (main_osd) {
+        if (encoded_channel_->set_time_osd(MAIN_STREAM_ID,
+                                           to_time_osd(ns.main.osd))) {
+            result.applied.push_back("streams.main.osd");
+        } else {
+            result.ok = false;
+            need_restart("streams.main.osd");
+            revert_main();
+        }
+    }
+    if (sub_bitrate || sub_fps) {
+        if (encoded_channel_->set_encoder_rc(
+                SUB_STREAM_ID, ns.sub.bitrate_kbps, ns.sub.fps)) {
+            if (sub_bitrate) result.applied.push_back("streams.sub.encoder.bitrate_kbps");
+            if (sub_fps) result.applied.push_back("streams.sub.encoder.fps");
+        } else {
+            result.ok = false;
+            need_restart("streams.sub.encoder");
+            revert_sub();
+        }
+    }
+    if (sub_osd) {
+        if (encoded_channel_->set_time_osd(SUB_STREAM_ID,
+                                           to_time_osd(ns.sub.osd))) {
+            result.applied.push_back("streams.sub.osd");
+        } else {
+            result.ok = false;
+            need_restart("streams.sub.osd");
+            revert_sub();
+        }
+    }
+
+    if (audio_changed) {
+        const media::Codec ac = audio_codec_from_name(next.audio_codec);
+        bool ok = true;
+        if (next.audio_enabled && ac == media::Codec::Unknown) {
+            ok = false;
+        } else {
+            const int sample_rate = ac == media::Codec::AAC ? 44100 : 8000;
+            const int channels = ac == media::Codec::AAC ? 2 : 1;
+            /* venc::enable_audio 要求先停采集，改完再恢复（短暂断流）。 */
+            const bool capture_was_running =
+                hisilicon::dev::venc::capture_running();
+            if (capture_was_running) {
+                hisilicon::dev::chn::start_capture(false);
+            }
+            if (next.audio_enabled) {
+                ok = encoded_channel_->register_audio_tracks(
+                         ac, sample_rate, channels, 16) &&
+                    hisilicon::dev::chn::enable_audio(
+                        true, next.audio_microphone,
+                        next.audio_codec.c_str());
+            } else {
+                ok = hisilicon::dev::chn::enable_audio(false, false, nullptr);
+            }
+            if (capture_was_running) {
+                hisilicon::dev::chn::start_capture(true);
+            }
+        }
+        if (ok) {
+            result.applied.push_back("audio");
+        } else {
+            result.ok = false;
+            need_restart("audio");
+            next.audio_enabled = cur.audio_enabled;
+            next.audio_codec = cur.audio_codec;
+            next.audio_microphone = cur.audio_microphone;
+        }
+    }
+
+    options_ = next;
+    return result;
 }
 
 } // namespace ipc_mini::device_adapter

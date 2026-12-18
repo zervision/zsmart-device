@@ -64,10 +64,12 @@ std::string json_str(const char* s)
 } // namespace
 
 ConfigApi::ConfigApi(std::string overrides_path, std::string base_config_json,
-                     std::string user, std::string pass)
+                     std::string user, std::string pass,
+                     ApplyHandler apply_handler)
     : config_path_(std::move(overrides_path)),
       base_config_json_(std::move(base_config_json)),
-      user_(std::move(user)), pass_(std::move(pass)), start_ms_(now_ms())
+      user_(std::move(user)), pass_(std::move(pass)),
+      apply_handler_(std::move(apply_handler)), start_ms_(now_ms())
 {
 }
 
@@ -229,10 +231,20 @@ bool ConfigApi::handle(const HttpRequest& req, HttpResponse& resp)
                 return true;
             }
             zn_info("[web] config saved via API (%zu bytes)", req.body.size());
-            resp.status = 200;
-            resp.body =
-                "{\"code\":0,\"msg\":\"saved; restart required to apply\","
-                "\"restart\":true}";
+            std::string apply_json;
+            if (apply_handler_) {
+                apply_json = apply_handler_();
+            }
+            if (apply_json.empty()) {
+                resp.status = 200;
+                resp.body =
+                    "{\"code\":0,\"msg\":\"saved; restart required to apply\","
+                    "\"restart\":true}";
+            } else {
+                resp.status = 200;
+                resp.body = "{\"code\":0,\"msg\":\"saved\",\"apply\":" +
+                    apply_json + "}";
+            }
             return true;
         }
         resp.status = 405;

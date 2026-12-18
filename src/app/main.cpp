@@ -22,7 +22,9 @@
 #include "web/config_api.h"
 
 #include <zn/util/log.h>
+#include <json/json.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <condition_variable>
@@ -135,17 +137,132 @@ std::string find_config_directory(int argc, char** argv, const char* argv0)
 void apply_runtime_config(const ipc_mini::config::RuntimeConfig& config,
                           ipc_mini::device_adapter::HisiliconPipelineOptions& device)
 {
-    device.lane_mode = static_cast<lane_divide_mode_t>(config.sensor.lane_mode);
-    device.sensor_width = config.sensor.width;
-    device.sensor_height = config.sensor.height;
-    device.sensor_fps = config.sensor.fps;
-    device.wdr_mode = config.sensor.wdr;
-    device.sensor_name = config.sensor.name;
-    device.streams = config.streams;
-    device.audio_enabled = config.audio.enable;
-    device.audio_microphone = config.audio.microphone;
-    device.audio_codec = config.audio.codec;
+    device = ipc_mini::device_adapter::hisilicon_options_from_runtime_config(config);
 }
+
+bool json_value_equal(const Json::Value& a, const Json::Value& b)
+{
+    if (a.isBool() || b.isBool()) {
+        return a.isBool() && b.isBool() && a.asBool() == b.asBool();
+    }
+    if (a.isNumeric() && b.isNumeric()) {
+        return a.asDouble() == b.asDouble();
+    }
+    if (a.isString() && b.isString()) {
+        return a.asString() == b.asString();
+    }
+    if (a.isNull() && b.isNull()) {
+        return true;
+    }
+    return a.toStyledString() == b.toStyledString();
+}
+
+/** 比较两份生效配置 JSON，收集叶子路径差异（数组/对象整体视为叶子）。 */
+void json_diff(const Json::Value& a, const Json::Value& b,
+               const std::string& prefix, std::vector<std::string>& out)
+{
+    if (a.isObject() && b.isObject()) {
+        Json::Value::Members names = a.getMemberNames();
+        for (const auto& m : b.getMemberNames()) {
+            if (std::find(names.begin(), names.end(), m) == names.end()) {
+                names.push_back(m);
+            }
+        }
+        for (const auto& m : names) {
+            const std::string path = prefix.empty() ? m : prefix + "." + m;
+            json_diff(a[m], b[m], path, out);
+        }
+        return;
+    }
+    if (!json_value_equal(a, b)) {
+        out.push_back(prefix);
+    }
+}
+
+/** 配置热应用：重新加载分层配置 → 设备管线/规则引擎应用 → 汇总分类结果。 */
+struct ConfigApplyState {
+    std::string config_dir;
+    std::string install_root;
+    std::string effective_json;
+    ipc_mini::core::IDevicePipeline* device{nullptr};
+    zsmart::event::AlarmRulePlugin* alarms{nullptr};
+    std::mutex mutex;
+
+    std::string apply()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        Json::Value out(Json::objectValue);
+        out["ok"] = true;
+        out["applied"] = Json::Value(Json::arrayValue);
+        out["restarted"] = Json::Value(Json::arrayValue);
+        out["need_restart"] = Json::Value(Json::arrayValue);
+        auto push_all = [&out](const char* key,
+                               const std::vector<std::string>& values) {
+            for (const auto& v : values) {
+                out[key].append(v);
+            }
+        };
+
+        ipc_mini::config::RuntimeConfig next;
+        ipc_mini::config::ConfigDiagnostics diag;
+        std::string err;
+        if (!ipc_mini::config::load_runtime_config(config_dir, next, err,
+                                                   &diag)) {
+            out["ok"] = false;
+            out["msg"] = err;
+            Json::FastWriter writer;
+            return writer.write(out);
+        }
+        ipc_mini::config::resolve_runtime_paths(next, install_root);
+
+        if (device) {
+            const auto r = device->apply_config(next);
+            if (!r.ok) {
+                out["ok"] = false;
+                out["msg"] = r.error;
+            }
+            push_all("applied", r.applied);
+            push_all("restarted", r.restarted);
+            push_all("need_restart", r.need_restart);
+        }
+
+        /* 非设备字段：与上次生效配置做叶子路径 diff。 */
+        Json::Value old_root, new_root;
+        Json::Reader old_reader, new_reader;
+        const bool have_old = old_reader.parse(effective_json, old_root, false);
+        new_reader.parse(diag.effective_json, new_root, false);
+        std::vector<std::string> changed;
+        if (have_old) {
+            json_diff(old_root, new_root, "", changed);
+        }
+        for (const auto& path : changed) {
+            if (path == "events") {
+                if (alarms) {
+                    alarms->update_rules(next.events);
+                    out["applied"].append("events");
+                } else if (!next.events.empty()) {
+                    out["need_restart"].append("events");
+                }
+                continue;
+            }
+            /* 设备字段已由 device->apply_config 分类。 */
+            if (path.rfind("sensor.", 0) == 0 ||
+                path.rfind("streams.", 0) == 0 ||
+                path.rfind("audio.", 0) == 0) {
+                continue;
+            }
+            /* 派生字段，不是独立配置项。 */
+            if (path == "video_codec" || path == "audio_codec") {
+                continue;
+            }
+            out["need_restart"].append(path);
+        }
+        effective_json = diag.effective_json;
+
+        Json::FastWriter writer;
+        return writer.write(out);
+    }
+};
 
 } // namespace
 
@@ -278,9 +395,12 @@ int main(int argc, char** argv)
 
     /* 区域入侵规则引擎（跟踪 + 多边形/线段判定）。 */
     const auto rules = runtime_config.events;
+    event::AlarmRulePlugin* alarms = nullptr;
     if (!rules.empty()) {
-        app.add_protocol(
-            std::make_unique<event::AlarmRulePlugin>(rules, push.stream));
+        auto plugin =
+            std::make_unique<event::AlarmRulePlugin>(rules, push.stream);
+        alarms = plugin.get();
+        app.add_protocol(std::move(plugin));
     }
 
     if (!app.start()) {
@@ -294,11 +414,18 @@ int main(int argc, char** argv)
     std::unique_ptr<web::ConfigApi> web_api;
     std::unique_ptr<web::HttpServer> web_server;
     const config::WebConfig wcfg = runtime_config.web;
+    ConfigApplyState apply_state;
+    apply_state.config_dir = config_dir;
+    apply_state.install_root = install_root;
+    apply_state.effective_json = diag.effective_json;
+    apply_state.device = app.device();
+    apply_state.alarms = alarms;
     if (wcfg.enable) {
         /* 写回只落 runtime_overrides.json，不动 config.json / profiles / advanced 模板。 */
         web_api = std::make_unique<web::ConfigApi>(
             config_dir + "/runtime_overrides.json", diag.effective_json,
-            wcfg.user, wcfg.password);
+            wcfg.user, wcfg.password,
+            [&apply_state] { return apply_state.apply(); });
         web::HttpServer::Options wopts;
         wopts.host = "0.0.0.0";
         wopts.port = wcfg.port;

@@ -45,6 +45,8 @@ public:
     void stop();
 
     const ResourceProfile& profile() const noexcept { return options_.profile; }
+    /** 设备管线指针（用于运行时配置热应用）；未启动时可能为空。 */
+    IDevicePipeline* device() const noexcept { return device_.get(); }
 
 private:
     ApplicationOptions options_;

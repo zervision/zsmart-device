@@ -38,6 +38,9 @@ namespace hisilicon{namespace dev{
 
             bool request_i_frame();
 
+            /** 在线更新码率/帧率（H264/H265 CBR/AVBR），不停流。fps<=0 表示不改。 */
+            bool update_rc(int32_t bitrate_kbps,int32_t fps);
+
             bool enable_debreath_effect(bool enable,int32_t strength0,int32_t strength1);
             bool enable_intra_refresh(bool enable,int32_t mode,int32_t refresh_num,int32_t request_i_qp);
             

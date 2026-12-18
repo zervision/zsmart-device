@@ -39,6 +39,10 @@ struct HisiliconPipelineOptions {
     std::string iq_dir;
 };
 
+/** 把 RuntimeConfig 的设备相关字段映射到 HisiliconPipelineOptions。 */
+HisiliconPipelineOptions hisilicon_options_from_runtime_config(
+    const ipc_mini::config::RuntimeConfig& config);
+
 /**
  * HiSilicon adapter implementing IDevicePipeline (DIP adapter).
  * Only place that may call chn / MPP APIs.
@@ -56,6 +60,8 @@ public:
     bool play_g711u(const uint8_t* data, size_t len) override;
     void set_detection_source(
         std::shared_ptr<media::DetectionSource> source) override;
+    core::DeviceApplyResult apply_config(
+        const ipc_mini::config::RuntimeConfig& config) override;
 
 private:
     void stream_lifecycle_worker();
@@ -65,6 +71,8 @@ private:
     int ai_idle_stop_seconds() const;
 
     HisiliconPipelineOptions options_;
+    std::shared_ptr<media::MediaSource> source_;
+    std::mutex apply_mutex_;
     std::shared_ptr<EncodedStreamChannel> encoded_channel_;
     std::shared_ptr<AiStreamPublisher> ai_publisher_;
     std::shared_ptr<media::DetectionSource> detection_source_;

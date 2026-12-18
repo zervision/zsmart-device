@@ -227,7 +227,10 @@ advanced.json → profiles/<profile>.json → config.json → runtime_overrides.
 - 启动时加载并**严格校验**：未知键、非法枚举、越界、跨字段矛盾（分辨率/fps 超过 sensor、`record.stream` 非法、AI 文件不存在等）都会给出**带字段路径**的错误或告警。
 - 告警不阻止启动（未知键忽略、占位值提醒、AI 文件缺失提醒）；错误直接退出并打印 `[zsmart] config error: <字段与原因>`。
 - `--check-config` 输出：加载顺序 → 顶层段来源 → 告警 → 合并归一化后的生效配置。
-- Web 管理台 `GET /api/config` 返回生效配置（`runtime_overrides.json` 存在时优先）；`POST /api/config` 只写入 `runtime_overrides.json`，不改写模板文件与注释；结构性修改需重启生效。
+- Web 管理台 `GET /api/config` 返回生效配置（`runtime_overrides.json` 存在时优先）；`POST /api/config` 只写入 `runtime_overrides.json`，不改写模板文件与注释；保存后自动重新加载配置并**热应用**，响应 `apply` 字段给出分类结果：
+  - `applied`：在线生效（不断流）—— 主/子码流码率、帧率、OSD，音频开关/编码，事件规则 `events`；
+  - `restarted`：进程内重建编码管线后生效（短暂断流，进程不退出）—— 分辨率、编码模式（H264/H265、CBR/AVBR）、SVC、子码流开关/启动时机、AI 流参数；
+  - `need_restart`：必须重启进程才能生效 —— 传感器/VI 参数（`sensor.*`）、`streams.main.enable`、信令/WebRTC/推流/Web 监听等非设备字段。
 
 ## 7. 旧配置迁移
 

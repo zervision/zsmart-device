@@ -116,6 +116,61 @@ namespace hisilicon{namespace dev{
         return true;
     }
 
+    bool venc::update_rc(int32_t bitrate_kbps,int32_t fps)
+    {
+        if(!m_created || m_venc_chn < 0)
+        {
+            return false;
+        }
+        ot_venc_chn_attr attr;
+        memset(&attr,0,sizeof(attr));
+        td_s32 ret = ss_mpi_venc_get_chn_attr(m_venc_chn,&attr);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_venc_get_chn_attr[%d] faild with %#x!",m_venc_chn, ret);
+            return false;
+        }
+
+        const td_u32 br = bitrate_kbps > 0 ? (td_u32)bitrate_kbps : 0;
+        const td_u32 fr = fps > 0 ? (td_u32)fps : (td_u32)m_venc_fr;
+        switch(attr.rc_attr.rc_mode)
+        {
+            case OT_VENC_RC_MODE_H264_CBR:
+                if(br) attr.rc_attr.h264_cbr.bit_rate = br;
+                attr.rc_attr.h264_cbr.dst_frame_rate = fr;
+                attr.rc_attr.h264_cbr.gop = fr;
+                break;
+            case OT_VENC_RC_MODE_H264_AVBR:
+                if(br) attr.rc_attr.h264_avbr.max_bit_rate = br;
+                attr.rc_attr.h264_avbr.dst_frame_rate = fr;
+                attr.rc_attr.h264_avbr.gop = fr;
+                break;
+            case OT_VENC_RC_MODE_H265_CBR:
+                if(br) attr.rc_attr.h265_cbr.bit_rate = br;
+                attr.rc_attr.h265_cbr.dst_frame_rate = fr;
+                attr.rc_attr.h265_cbr.gop = fr;
+                break;
+            case OT_VENC_RC_MODE_H265_AVBR:
+                if(br) attr.rc_attr.h265_avbr.max_bit_rate = br;
+                attr.rc_attr.h265_avbr.dst_frame_rate = fr;
+                attr.rc_attr.h265_avbr.gop = fr;
+                break;
+            default:
+                DEV_WRITE_LOG_ERROR("update_rc unsupported rc_mode=%d",(int)attr.rc_attr.rc_mode);
+                return false;
+        }
+
+        ret = ss_mpi_venc_set_chn_attr(m_venc_chn,&attr);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_venc_set_chn_attr[%d] faild with %#x!",m_venc_chn, ret);
+            return false;
+        }
+        m_venc_chn_attr = attr;
+        m_venc_fr = (int32_t)fr;
+        return true;
+    }
+
     bool venc::enable_debreath_effect(bool enable,int32_t strength0,int32_t strength1)
     {
         td_s32 ret = 0;
