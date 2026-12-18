@@ -48,28 +48,44 @@ endif ()
 # zbase / znet（znet 的日志后端；替代原 ztk）
 # ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
-if (EXISTS "${ZSMART_LIBS_ROOT}/zbase/CMakeLists.txt")
-    add_subdirectory("${ZSMART_LIBS_ROOT}/zbase" "${CMAKE_BINARY_DIR}/zbase")
-else ()
-    message(FATAL_ERROR "zbase not found under ${ZSMART_LIBS_ROOT}")
-endif ()
-if (EXISTS "${ZSMART_LIBS_ROOT}/znet/CMakeLists.txt")
-    # 统一 mbedtls：信令支持 wss://，TLS 由 znet 内置 mbedtls 提供。
-    set(ZN_ENABLE_TLS ON CACHE BOOL "" FORCE)
-    add_subdirectory("${ZSMART_LIBS_ROOT}/znet" "${CMAKE_BINARY_DIR}/znet")
-else ()
-    message(FATAL_ERROR "znet not found under ${ZSMART_LIBS_ROOT}")
-endif ()
-if (EXISTS "${ZSMART_LIBS_ROOT}/zjson/CMakeLists.txt")
-    add_subdirectory("${ZSMART_LIBS_ROOT}/zjson" "${CMAKE_BINARY_DIR}/zjson")
-else ()
-    message(FATAL_ERROR "zjson not found under ${ZSMART_LIBS_ROOT}")
-endif ()
-if (EXISTS "${ZSMART_LIBS_ROOT}/zsignal/CMakeLists.txt")
-    add_subdirectory("${ZSMART_LIBS_ROOT}/zsignal" "${CMAKE_BINARY_DIR}/zsignal")
-else ()
-    message(FATAL_ERROR "zsignal not found under ${ZSMART_LIBS_ROOT}")
-endif ()
+
+# ---------------------------------------------------------------------------
+# 媒体引擎 SDK（进程内集成 zeroo-media-fusion）
+#
+# 设计：把 zeroo-media-fusion 当“库”同进程集成——SoC 流水线 → MediaSource →
+#       zms 入站（zms_live_ingest_input_*）→ 引擎内置 WHIP 客户端推到云端。
+#       不再有 RTP-PS 本地回路，也不再有独立 zmedia-fusion 进程。
+#
+# 依赖：先在 zeroo-media-fusion 用 cmake/toolchains/hisilicon-arm32-musl.cmake
+#       构建出 libzms.so + libznet.so + libzbase.so + 模块 .so（webrtc/storage…）。
+#   共享库 libzms/libznet/libzbase 随程序部署；zsignal/zjson 用静态库。
+# ---------------------------------------------------------------------------
+set(MEDIA_FUSION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../zeroo-media-fusion"
+    CACHE PATH "zeroo-media-fusion 仓库根（进程内媒体引擎 SDK 来源）")
+set(ZMS_SDK_BIN "${MEDIA_FUSION_ROOT}/build/arm32/bin"
+    CACHE PATH "zms 共享库目录（libzms/libznet/libzbase.so + modules/）")
+set(ZMS_SDK_STATIC "${MEDIA_FUSION_ROOT}/build/arm32/_libs"
+    CACHE PATH "zsignal/zjson 静态库目录")
+
+foreach(_lib zms znet zbase)
+    if (NOT EXISTS "${ZMS_SDK_BIN}/lib${_lib}.so")
+        message(FATAL_ERROR "缺少 lib${_lib}.so：请先在 ${MEDIA_FUSION_ROOT} 构建 arm32 媒体引擎")
+    endif ()
+endforeach ()
+foreach(_a "${ZMS_SDK_STATIC}/zsignal/libzsignal.a" "${ZMS_SDK_STATIC}/zjson/libzjson.a")
+    if (NOT EXISTS "${_a}")
+        message(FATAL_ERROR "缺少静态库 ${_a}")
+    endif ()
+endforeach ()
+
+# 媒体引擎头文件（zms/*、zn/*、zbase）。
+set(ZMS_SDK_INCLUDES
+    "${MEDIA_FUSION_ROOT}/media/include"
+    "${MEDIA_FUSION_ROOT}/libs/znet/include"
+    "${MEDIA_FUSION_ROOT}/libs/zbase/include"
+    "${MEDIA_FUSION_ROOT}/libs/zsignal/include"
+    "${MEDIA_FUSION_ROOT}/libs/zjson")
+
 
 # ---------------------------------------------------------------------------
 # freetype（预编译静态库，OSD 文字渲染）
@@ -177,11 +193,10 @@ add_executable(zsmart-device
     src/media/media_frame.cpp
     src/media/media_source.cpp
     src/config/runtime_config.cpp
-    src/transport/rtp_push_plugin.cpp
-    src/transport/local_engine_push.cpp
+    src/transport/media_fusion_engine.cpp
+    src/transport/media_fusion_feeder_plugin.cpp
+    src/transport/media_fusion_bridge.cpp
     src/transport/detection_report.cpp
-    src/transport/ps_muxer.cpp
-    src/transport/rtp_packetizer.cpp
     src/transport/udp_sender.cpp
     src/signaling/signaling_plugin.cpp
     src/event/rules.cpp
@@ -199,6 +214,7 @@ target_include_directories(zsmart-device PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/device_adapter/include"
     ${HISI_COMMON_INCLUDES}
+    ${ZMS_SDK_INCLUDES}
     "${FREETYPE_ROOT}/include/freetype2")
 
 target_compile_definitions(zsmart-device PRIVATE ${HISI_COMMON_DEFINES})
@@ -212,16 +228,24 @@ target_link_libraries(zsmart-device PRIVATE
     -Wl,--start-group
     ${HISI_MPI_LIBS}
     freetype_prebuilt
-    znet
-    zsignal
-    zjson
+    "${ZMS_SDK_BIN}/libzms.so"
+    "${ZMS_SDK_BIN}/libznet.so"
+    "${ZMS_SDK_BIN}/libzbase.so"
+    "${ZMS_SDK_STATIC}/zsignal/libzsignal.a"
+    "${ZMS_SDK_STATIC}/zjson/libzjson.a"
     jsoncpp
     -Wl,--end-group
     Threads::Threads
     pthread dl rt m)
 
+# 进程内媒体引擎是共享库 + 运行时 .so 模块：不再整包静态链接。
+# 部署时把 libzms/libznet/libzbase.so 及 modules/ 放到程序旁（RPATH=$ORIGIN/lib）。
+set_target_properties(zsmart-device PROPERTIES
+    BUILD_RPATH "$ORIGIN/lib"
+    INSTALL_RPATH "$ORIGIN/lib")
 target_link_options(zsmart-device PRIVATE
-    -static -Wl,--gc-sections
+    -Wl,--gc-sections
+    -static-libstdc++ -static-libgcc
     -Wl,-Map,$<TARGET_FILE_DIR:zsmart-device>/zsmart-device.map)
 
 message(STATUS "ZIPCG_DEVICE_ROOT=${ZIPCG_DEVICE_ROOT}")

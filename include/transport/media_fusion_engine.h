@@ -1,0 +1,89 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+
+namespace ipc_mini::media {
+enum class Codec : uint8_t;
+class MediaFrame;
+} // namespace ipc_mini::media
+
+struct zms_live_ingest;
+struct zms_server;
+
+namespace zsmart::transport {
+
+/**
+ * MediaFusionEngine —— 进程内嵌入的媒体引擎（zmedia-fusion / zms）。
+ *
+ * 设计意图：板端不再通过 RTP-PS 本地回路把流转交给一个独立的 zmedia-fusion
+ * 进程，而是把 zmedia-fusion 作为**源码/库**同进程集成（都是我们自己的库）。
+ * SoC 流水线经 MediaSource 出来的 ES 帧直接写入本引擎的入站（ingest），
+ * 再由本引擎内置的 WHIP 客户端把同一路流推到云端。对第三方集成同理：
+ * 我们导出进程内 C API（zms_*），别人可直接调用。
+ *
+ * 线程模型：
+ *   - init()/shutdown() 在进程启动/退出阶段单线程调用；
+ *   - feed_*() 在 MediaSource 回调线程调用（内部加锁保护 ingest 句柄）；
+ *   - whip_*() 在信令工作线程调用。
+ *
+ * 生命周期：进程级单例，init() 幂等。
+ */
+class MediaFusionEngine {
+public:
+    struct Options {
+        std::string config_ini;  // zms 配置（config.ini）；空则用内置默认配置
+        std::string module_dir;  // 模块目录（webrtc/storage 等 .so）
+        std::string app{"live"};
+        std::string stream{"main"};
+    };
+
+    static MediaFusionEngine& instance();
+
+    /** 创建并启动 zms 服务、加载模块、打开日志。幂等，成功返回 true。 */
+    bool init(const Options& opts);
+
+    bool ready() const noexcept { return ready_.load(); }
+
+    /** 把一路 ES 帧写入入站（按 app/stream 惰性创建 publish ingest）。 */
+    void feed_video(const ipc_mini::media::MediaFrame& frame);
+    void feed_audio(const ipc_mini::media::MediaFrame& frame);
+
+    /** 启动 WHIP 客户端：把本地 app/stream 推到 url。成功排队返回 true。 */
+    bool whip_start(const std::string& url, const std::string& app,
+                    const std::string& stream, const std::string& token);
+
+    /** 停止匹配 app/stream 的 WHIP 客户端（异步，发往引擎 poller）。 */
+    void whip_stop(const std::string& app, const std::string& stream);
+
+    /** 停服并释放（对应 init，可重复调用）。 */
+    void shutdown();
+
+    const std::string& app() const noexcept { return opts_.app; }
+    const std::string& stream() const noexcept { return opts_.stream; }
+
+private:
+    MediaFusionEngine() = default;
+    ~MediaFusionEngine();
+    MediaFusionEngine(const MediaFusionEngine&) = delete;
+    MediaFusionEngine& operator=(const MediaFusionEngine&) = delete;
+
+    zms_live_ingest* ensure_ingest(const std::string& app, const std::string& stream);
+
+    Options opts_;
+    zms_server* server_{nullptr};
+    std::thread run_thread_;
+
+    mutable std::mutex mutex_;
+    std::unordered_map<std::string, zms_live_ingest*> ingests_;  // "app/stream" -> ingest
+
+    std::atomic<bool> ready_{false};
+    std::atomic<bool> init_tried_{false};
+};
+
+} // namespace zsmart::transport

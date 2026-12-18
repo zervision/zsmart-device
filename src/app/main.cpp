@@ -12,8 +12,9 @@
 #include "core/resource_profile.h"
 #include "config/runtime_config.h"
 #include "hisilicon_pipeline.h"
-#include "transport/rtp_push_plugin.h"
-#include "transport/local_engine_push.h"
+#include "transport/media_fusion_feeder_plugin.h"
+#include "transport/media_fusion_bridge.h"
+#include "transport/media_fusion_engine.h"
 #include "transport/detection_report.h"
 #include "signaling/signaling_plugin.h"
 #include "event/alarm_rule_plugin.h"
@@ -25,6 +26,7 @@
 #include <json/json.h>
 
 #include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
@@ -133,9 +135,22 @@ std::string find_config_directory(int argc, char** argv, const char* argv0)
     return "/opt/zsmart/etc";
 }
 
-/** 从配置的 push 段读取推流目标；缺失则用默认值（P0 仅日志用）。 */zsmart::transport::PushTarget load_push_target(const std::string& config_dir)
+/** 推流目标/检测上报端点（旧 RTP-PS 目标字段仅余 stream/检测端点用途）。 */
+struct PushTarget {
+    std::string host{"127.0.0.1"};
+    int port{0};
+    std::string app{"live"};
+    std::string stream{"main"};
+    int stream_id{0};
+    uint32_t ssrc{0x5A4D0001u};
+    std::string detect_host{"127.0.0.1"};
+    int detect_port{0};
+};
+
+/** 从配置的 push 段读取推流目标；缺失则用默认值（P0 仅日志用）。 */
+PushTarget load_push_target(const std::string& config_dir)
 {
-    zsmart::transport::PushTarget target;
+    PushTarget target;
     const std::string path = config_dir + "/ipc_mini.json";
     std::ifstream in(path);
     if (!in) {
@@ -335,43 +350,39 @@ int main(int argc, char** argv)
         std::move(app_opts),
         std::make_unique<device_adapter::HisiliconPipeline>(device));
 
-    /* 传输：RTP-PS 推流到 zmedia-fusion（替代 KVS/WebRTC）。 */
+    /* 进程内媒体引擎：SoC→MediaSource→zms 入站→引擎内置 WHIP 推到云端。
+     * 把 zeroo-media-fusion 当同进程库集成，去掉 RTP-PS 本地回路与独立进程。 */
     auto push = load_push_target(config_dir);
     const auto& sig_cfg = runtime_config.signaling;
+
+    transport::MediaFusionFeederPlugin::Config feed_cfg;
+    feed_cfg.app = sig_cfg.engine.app.empty() ? std::string("live") : sig_cfg.engine.app;
+    feed_cfg.stream = sig_cfg.engine.stream.empty() ? push.stream : sig_cfg.engine.stream;
     if (sig_cfg.enable) {
-        /* 按需模式：板端 RTP-PS 只推给本地媒体引擎，由引擎 WHIP 推到云端。 */
-        const std::string& eu = sig_cfg.engine.url;
-        const std::string scheme = "http://";
-        std::string host = "127.0.0.1";
-        if (eu.rfind(scheme, 0) == 0) {
-            const std::string rest = eu.substr(scheme.size());
-            const std::size_t cut = rest.find_first_of(":/");
-            if (cut != std::string::npos && cut > 0) {
-                host = rest.substr(0, cut);
-            } else if (!rest.empty() && cut == std::string::npos) {
-                host = rest;
-            }
-        }
-        push.host = host;
-        push.port = sig_cfg.engine.rtp_port;
-        push.app = sig_cfg.engine.app;
-        push.stream = sig_cfg.engine.stream;
-        const int sid = config::stream_id_from_name(sig_cfg.engine.stream);
+        push.app = feed_cfg.app;
+        push.stream = feed_cfg.stream;
+        const int sid = config::stream_id_from_name(feed_cfg.stream);
         if (sid >= 0) {
             push.stream_id = sid;
         }
     }
-    auto rtp_owner = std::make_unique<transport::RtpPushPlugin>(push);
-    transport::RtpPushPlugin* rtp_plugin = rtp_owner.get();
+    feed_cfg.stream_id = push.stream_id;
+    feed_cfg.zms_config = config_dir + "/zms.ini";
+    feed_cfg.module_dir = install_root + "/modules";
+
+    auto feeder_owner = std::make_unique<transport::MediaFusionFeederPlugin>(feed_cfg);
+    transport::MediaFusionFeederPlugin* feeder = feeder_owner.get();
     if (sig_cfg.enable) {
-        rtp_owner->set_demand_mode(true);
+        /* 按需模式：信令 stream.start 到达后再订阅 MediaSource 并喂流。 */
+        feeder_owner->set_demand_mode(true);
     }
-    app.add_protocol(std::move(rtp_owner));
+    app.add_protocol(std::move(feeder_owner));
 
     if (sig_cfg.enable) {
-        auto bridge = std::make_shared<transport::LocalEnginePushBridge>(
-            sig_cfg.engine,
-            [rtp_plugin](bool active) { rtp_plugin->set_active(active); });
+        auto bridge = std::make_shared<transport::MediaFusionBridge>(
+            feed_cfg.app, feed_cfg.stream,
+            [feeder](bool active) { feeder->set_active(active); },
+            [feeder]() { feeder->request_keyframe(); });
         app.add_protocol(
             std::make_unique<signaling::SignalingPlugin>(sig_cfg, bridge));
     }
