@@ -183,30 +183,29 @@ foreach (_sns IN ITEMS gc4023 sc431hai sc450ai sc500ai os04d10)
 endforeach ()
 
 # ---------------------------------------------------------------------------
-# 厂商 scene_auto（IQ 画质参数下发 + 动态调优）
+# 厂商 scene_auto（IQ 画质参数下发 + 动态调优，源码已随仓库存档）
 #
-# 直接编译 SDK sample 里的 scene_auto/confaccess 源码（license 头保留），
+# 源码拷贝自 Hi3516CV610 SDK sample（license 头保留），存于仓库
+# devices/hisi_3516cv610/scene/，不再依赖 SDK sample 目录：
+#   core/   ot_scene.c / ot_scene_setparam.c / scene_setparam_inner.c
+#   sample/ scene_loadparam.c
+#   common/ ot_confaccess.c
 # 由 devices/hisi_3516cv610/dev_scene_iq.cpp 调用：
 #   ot_scene_create_param → ot_scene_init → ot_scene_set_scene_mode → resume
 # 参数文件在 etc/iq/<sensor_name>/（config_cfgaccess_hd.ini 等）。
 # ---------------------------------------------------------------------------
-set(HISI_SCENE_AUTO_ROOT "${HISI_SDK_SOURCE}/mpp/sample/scene_auto")
-set(HISI_SAMPLE_COMMON_DIR "${HISI_SDK_SOURCE}/mpp/sample/common")
-if (EXISTS "${HISI_SCENE_AUTO_ROOT}/src/core/ot_scene.c")
-    set(ZIPCG_SDK_SCENE_SOURCES
-        "${HISI_SCENE_AUTO_ROOT}/src/core/ot_scene.c"
-        "${HISI_SCENE_AUTO_ROOT}/src/core/ot_scene_setparam.c"
-        "${HISI_SCENE_AUTO_ROOT}/src/core/scene_setparam_inner.c"
-        "${HISI_SCENE_AUTO_ROOT}/src/sample/scene_loadparam.c"
-        "${HISI_SAMPLE_COMMON_DIR}/ot_confaccess.c")
-    list(APPEND HISI_COMMON_INCLUDES
-        "${HISI_SCENE_AUTO_ROOT}/include"
-        "${HISI_SCENE_AUTO_ROOT}/src/sample"
-        "${HISI_SAMPLE_COMMON_DIR}")
-else ()
-    set(ZIPCG_SDK_SCENE_SOURCES "")
-    message(FATAL_ERROR "缺少 scene_auto 源码：${HISI_SCENE_AUTO_ROOT}（HISI_SDK_SOURCE 指错？）")
-endif ()
+set(ZIPCG_SCENE_ROOT "${ZIPCG_DEVICE_ROOT}/scene")
+set(ZIPCG_SDK_SCENE_SOURCES
+    "${ZIPCG_SCENE_ROOT}/core/ot_scene.c"
+    "${ZIPCG_SCENE_ROOT}/core/ot_scene_setparam.c"
+    "${ZIPCG_SCENE_ROOT}/core/scene_setparam_inner.c"
+    "${ZIPCG_SCENE_ROOT}/sample/scene_loadparam.c"
+    "${ZIPCG_SCENE_ROOT}/common/ot_confaccess.c")
+list(APPEND HISI_COMMON_INCLUDES
+    "${ZIPCG_SCENE_ROOT}/include"
+    "${ZIPCG_SCENE_ROOT}/core"
+    "${ZIPCG_SCENE_ROOT}/sample"
+    "${ZIPCG_SCENE_ROOT}/common")
 
 # ---------------------------------------------------------------------------
 # 可执行文件
