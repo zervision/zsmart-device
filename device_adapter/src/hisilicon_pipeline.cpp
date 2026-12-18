@@ -2,6 +2,7 @@
 
 #include "ai_stream_publisher.h"
 #include "dev_osd.h"
+#include "dev_scene_iq.h"
 #include "dev_svp.h"
 #include "dev_svp_yolov8.h"
 #include "font_renderer.h"
@@ -50,6 +51,9 @@ bool HisiliconPipeline::start(const std::shared_ptr<media::MediaSource>& source)
     if (running_ || !source) {
         return false;
     }
+
+    /* IQ 参数目录交给设备层，VI/ISP 启动完成后会据此下发 scene_auto 参数。 */
+    hisilicon::dev::scene_iq::set_dir(options_.iq_dir);
 
     if (!hisilicon::dev::chn::init(options_.sys_flag, options_.lane_mode,
                                    options_.sensor_width, options_.sensor_height,

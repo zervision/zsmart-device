@@ -14,8 +14,17 @@ etc/
 │   ├── security.json      场景：安防推荐（H264/AAC/录像开）
 │   └── smart_home.json    场景：智能家居推荐（H265/G711/录像关）
 ├── advanced.json          高级项：WebRTC / 信令 / 推流 / Web / 事件规则（日常不动）
-└── runtime_overrides.json 管理台 / REST API 写回（自动生成，优先级最高）
+├── runtime_overrides.json 管理台 / REST API 写回（自动生成，优先级最高）
+└── iq/<SENSOR>/           厂商 IQ 画质参数（如 iq/SC4336P/，非 JSON，缺失则回退 ISP 默认参数）
 ```
+
+> **ISP 画质（IQ）**：VI/ISP 初始化完成后，设备按 `etc/iq/<sensor.name>/` 目录加载海思 SDK
+> scene_auto 参数（`config_cfgaccess_hd.ini` + `config_scenemode.ini` +
+> `config_product_scene_4m15_linear.ini` / `_ir.ini`），一次性下发 sharpen / demosaic /
+> nr / 3dnr / gamma / ldci / drc / ccm / saturation / csc / dehaze / ae route 等静态参数，
+> 并启动 scene_auto 动态线程按 ISO/曝光切换（暗光降噪、gamma、3dnr…）。
+> 目录一般直接拷贝 SDK `sample/zero_ipc/rootfs/opt/zero_ipc/scene/param/sensor_<name>/`；
+> 注意其中 `bDynamicFps` 需保持 `"0"`（否则 scene_auto 会把帧率/GOP 改成参数文件里的 15fps/60，覆盖配置的 fps）。
 
 加载顺序（**后者覆盖同名键**，未出现的键取上层默认，最终每个键都有值）：
 

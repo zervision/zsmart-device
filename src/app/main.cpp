@@ -199,6 +199,14 @@ int main(int argc, char** argv)
         device.font_path = font_path;
     }
 
+    /* IQ 参数：etc/iq/<sensor_name>/（厂商 PQ 参数，缺失时回退 ISP 默认）。 */
+    {
+        const std::string iq_dir = config_dir + "/iq/" + device.sensor_name;
+        if (path_is_dir(iq_dir)) {
+            device.iq_dir = iq_dir;
+        }
+    }
+
     std::printf("[zsmart] config_dir=%s install_root=%s\n", config_dir.c_str(),
                 install_root.c_str());
     std::printf("[zsmart] streams %s\n",

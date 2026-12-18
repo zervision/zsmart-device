@@ -1,4 +1,5 @@
 #include "dev_vi_isp.h"
+#include "dev_scene_iq.h"
 #include "dev_log.h"
 
 #define MIPI_DEV_NAME "/dev/ot_mipi_rx"
@@ -520,12 +521,16 @@ namespace hisilicon{namespace dev{
             return false;
         }
 
+        // 下发厂商 IQ 参数并启动 scene_auto 动态调优（失败不阻断出流）。
+        scene_iq::start(m_pipes[0]);
+
         m_is_start = true;
         return true;
     }
 
     void vi_isp::stop()
     {
+        scene_iq::stop();
         stop_isp();
         stop_mipi();
 

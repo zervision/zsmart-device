@@ -35,6 +35,8 @@ struct HisiliconPipelineOptions {
     std::string audio_codec{"G711U"};
     /** Empty → keep FontRenderer default (/opt/ipc_mini/fonts/...). */
     std::string font_path;
+    /** IQ 参数目录（etc/iq/<sensor_name>）；空 → 用 ISP 默认参数。 */
+    std::string iq_dir;
 };
 
 /**
