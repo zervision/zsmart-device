@@ -55,6 +55,11 @@ private:
                                     const char* realm, int ttl);
     static void cb_connected(void* user, const char* session_id, int heartbeat_sec);
     static void cb_disconnected(void* user, int code, const char* reason);
+    static void cb_p2p_request(void* user, const char* stream, const char* peer);
+    static void cb_p2p_answer(void* user, const char* stream, const char* peer, const char* sdp);
+    static void cb_p2p_candidate(void* user, const char* stream, const char* peer,
+                                 const char* candidate);
+    static void cb_p2p_stop(void* user, const char* stream, const char* peer);
 
     ipc_mini::config::SignalingConfig config_;
     std::shared_ptr<zsmart::transport::IMediaPushBridge> bridge_;

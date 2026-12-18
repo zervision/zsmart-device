@@ -74,6 +74,9 @@ bool MediaFusionEngine::init(const Options& opts)
     }
     if (!zms_webrtc_port_ready()) {
         zn_warn("[zms] webrtc port not ready (module not loaded?)");
+    } else {
+        std::lock_guard<std::mutex> lk(p2p_mtx_);
+        apply_p2p_cbs_locked();
     }
 
     /* 3. run() 仅阻塞并等待停止标志；克隆生产生命周期。 */
@@ -158,6 +161,134 @@ void MediaFusionEngine::feed_audio(const ipc_mini::media::MediaFrame& frame)
             size = 640;
         }
         zms_live_ingest_input_g711_es(in, codec, frame.data(), size, dts);
+    }
+}
+
+void MediaFusionEngine::apply_p2p_cbs_locked()
+{
+    const zms_webrtc_port_ops* port = zms_webrtc_port_get();
+    if (!port || !port->p2p_set_cbs) {
+        return;
+    }
+    zms_webrtc_p2p_cbs cbs{};
+    cbs.user = this;
+    if (p2p_cbs_.on_offer) {
+        cbs.on_offer = &MediaFusionEngine::p2p_cb_offer;
+    }
+    if (p2p_cbs_.on_candidates) {
+        cbs.on_candidates = &MediaFusionEngine::p2p_cb_candidates;
+    }
+    if (p2p_cbs_.on_closed) {
+        cbs.on_closed = &MediaFusionEngine::p2p_cb_closed;
+    }
+    port->p2p_set_cbs(&cbs);
+}
+
+void MediaFusionEngine::p2p_cb_offer(void* user, const char* app, const char* stream,
+                                     const char* peer, const char* sdp)
+{
+    auto* self = static_cast<MediaFusionEngine*>(user);
+    if (!self || !app || !stream || !peer || !sdp) {
+        return;
+    }
+    std::function<void(const std::string&, const std::string&, const std::string&,
+                       const std::string&)>
+        fn;
+    {
+        std::lock_guard<std::mutex> lk(self->p2p_mtx_);
+        fn = self->p2p_cbs_.on_offer;
+    }
+    if (fn) {
+        fn(app, stream, peer, sdp);
+    }
+}
+
+void MediaFusionEngine::p2p_cb_candidates(void* user, const char* app, const char* stream,
+                                          const char* peer, const char* sdp_frag)
+{
+    auto* self = static_cast<MediaFusionEngine*>(user);
+    if (!self || !app || !stream || !peer || !sdp_frag) {
+        return;
+    }
+    std::function<void(const std::string&, const std::string&, const std::string&,
+                       const std::string&)>
+        fn;
+    {
+        std::lock_guard<std::mutex> lk(self->p2p_mtx_);
+        fn = self->p2p_cbs_.on_candidates;
+    }
+    if (fn) {
+        fn(app, stream, peer, sdp_frag);
+    }
+}
+
+void MediaFusionEngine::p2p_cb_closed(void* user, const char* app, const char* stream,
+                                      const char* peer, const char* reason)
+{
+    auto* self = static_cast<MediaFusionEngine*>(user);
+    if (!self || !app || !stream || !peer) {
+        return;
+    }
+    std::function<void(const std::string&, const std::string&, const std::string&,
+                       const std::string&)>
+        fn;
+    {
+        std::lock_guard<std::mutex> lk(self->p2p_mtx_);
+        fn = self->p2p_cbs_.on_closed;
+    }
+    if (fn) {
+        fn(app, stream, peer, reason ? reason : "closed");
+    }
+}
+
+void MediaFusionEngine::set_p2p_callbacks(P2PCallbacks cbs)
+{
+    std::lock_guard<std::mutex> lk(p2p_mtx_);
+    p2p_cbs_ = std::move(cbs);
+    if (ready_.load()) {
+        apply_p2p_cbs_locked();
+    }
+}
+
+bool MediaFusionEngine::p2p_open(const std::string& app, const std::string& stream,
+                                 const std::string& peer)
+{
+    const zms_webrtc_port_ops* port = zms_webrtc_port_get();
+    if (!port || !port->p2p_open) {
+        zn_warn("[zms] webrtc port has no p2p_open");
+        return false;
+    }
+    return port->p2p_open(app.c_str(), stream.c_str(), peer.c_str()) == 0;
+}
+
+bool MediaFusionEngine::p2p_answer(const std::string& app, const std::string& stream,
+                                   const std::string& peer, const std::string& sdp)
+{
+    const zms_webrtc_port_ops* port = zms_webrtc_port_get();
+    if (!port || !port->p2p_answer) {
+        return false;
+    }
+    return port->p2p_answer(app.c_str(), stream.c_str(), peer.c_str(), sdp.c_str(), sdp.size()) ==
+           0;
+}
+
+bool MediaFusionEngine::p2p_add_candidate(const std::string& app, const std::string& stream,
+                                          const std::string& peer, const std::string& candidate)
+{
+    const zms_webrtc_port_ops* port = zms_webrtc_port_get();
+    if (!port || !port->p2p_add_candidate) {
+        return false;
+    }
+    return port->p2p_add_candidate(app.c_str(), stream.c_str(), peer.c_str(),
+                                   candidate.c_str()) == 0;
+}
+
+void MediaFusionEngine::p2p_close(const std::string& app, const std::string& stream,
+                                  const std::string& peer)
+{
+    const zms_webrtc_port_ops* port = zms_webrtc_port_get();
+    if (port && port->p2p_close) {
+        port->p2p_close(app.c_str(), stream.c_str(), peer.c_str());
     }
 }
 

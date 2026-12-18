@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -42,20 +43,34 @@ public:
     void push_stop(const std::string& stream, const std::string& reason) override;
     void shutdown() override;
 
+    void p2p_set_sender(P2PSender sender) override;
+    void p2p_request(const std::string& stream, const std::string& peer) override;
+    void p2p_answer(const std::string& stream, const std::string& peer,
+                    const std::string& sdp) override;
+    void p2p_candidate(const std::string& stream, const std::string& peer,
+                       const std::string& candidate) override;
+    void p2p_stop(const std::string& stream, const std::string& peer) override;
+
 private:
     struct Task {
-        enum class Kind { Start, Stop };
+        enum class Kind { Start, Stop, P2PRequest, P2PAnswer, P2PCandidate, P2PStop };
         Kind kind{Kind::Start};
         std::string stream;
         std::string whip_url;
         std::string token;
         std::string reason;
         bool ai_detect{false};
+        std::string peer;
+        std::string data;  // answer SDP / candidate / reason
     };
 
     void worker_loop();
     void do_start(const Task& task);
     void do_stop(const std::string& stream);
+    void do_p2p_request(const Task& task);
+    void do_p2p_answer(const Task& task);
+    void do_p2p_candidate(const Task& task);
+    void do_p2p_stop(const Task& task);
     void post(Task task);
     bool sleep_interruptible(int ms) const;
 
@@ -74,6 +89,10 @@ private:
     /* 仅工作线程访问 */
     std::string active_stream_;
     std::string active_whip_url_;
+    std::set<std::string> p2p_peers_;
+
+    std::mutex sender_mtx_;
+    P2PSender p2p_sender_;  // 由信令插件注入，供引擎回调上行 offer/候选/关闭
 };
 
 } // namespace zsmart::transport

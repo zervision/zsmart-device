@@ -14,6 +14,45 @@ MediaFusionBridge::MediaFusionBridge(std::string app, std::string stream,
     : app_(std::move(app)), stream_(std::move(stream)), feed_switch_(std::move(feed_switch)),
       keyframe_request_(std::move(keyframe_request))
 {
+    /* 引擎侧 P2P 事件（zms poller 线程）经 p2p_sender_ 上行业务；发送 API 线程安全。 */
+    MediaFusionEngine::P2PCallbacks cbs;
+    cbs.on_offer = [this](const std::string&, const std::string& stream, const std::string& peer,
+                          const std::string& sdp) {
+        P2PSender s;
+        {
+            std::lock_guard<std::mutex> lk(sender_mtx_);
+            s = p2p_sender_;
+        }
+        zn_info("[zms-bridge] p2p offer peer=%s len=%zu", peer.c_str(), sdp.size());
+        if (s.offer) {
+            s.offer(stream, peer, sdp);
+        }
+    };
+    cbs.on_candidates = [this](const std::string&, const std::string& stream,
+                               const std::string& peer, const std::string& frag) {
+        P2PSender s;
+        {
+            std::lock_guard<std::mutex> lk(sender_mtx_);
+            s = p2p_sender_;
+        }
+        zn_info("[zms-bridge] p2p candidates peer=%s len=%zu", peer.c_str(), frag.size());
+        if (s.candidate) {
+            s.candidate(stream, peer, frag);
+        }
+    };
+    cbs.on_closed = [this](const std::string&, const std::string& stream, const std::string& peer,
+                           const std::string& reason) {
+        P2PSender s;
+        {
+            std::lock_guard<std::mutex> lk(sender_mtx_);
+            s = p2p_sender_;
+        }
+        zn_info("[zms-bridge] p2p closed peer=%s reason=%s", peer.c_str(), reason.c_str());
+        if (s.closed) {
+            s.closed(stream, peer, reason);
+        }
+    };
+    MediaFusionEngine::instance().set_p2p_callbacks(std::move(cbs));
     worker_ = std::thread([this] { worker_loop(); });
 }
 
@@ -49,6 +88,52 @@ void MediaFusionBridge::push_stop(const std::string& stream, const std::string& 
     t.kind = Task::Kind::Stop;
     t.stream = stream;
     t.reason = reason;
+    post(std::move(t));
+}
+
+void MediaFusionBridge::p2p_set_sender(P2PSender sender)
+{
+    std::lock_guard<std::mutex> lk(sender_mtx_);
+    p2p_sender_ = std::move(sender);
+}
+
+void MediaFusionBridge::p2p_request(const std::string& stream, const std::string& peer)
+{
+    Task t;
+    t.kind = Task::Kind::P2PRequest;
+    t.stream = stream;
+    t.peer = peer;
+    post(std::move(t));
+}
+
+void MediaFusionBridge::p2p_answer(const std::string& stream, const std::string& peer,
+                                   const std::string& sdp)
+{
+    Task t;
+    t.kind = Task::Kind::P2PAnswer;
+    t.stream = stream;
+    t.peer = peer;
+    t.data = sdp;
+    post(std::move(t));
+}
+
+void MediaFusionBridge::p2p_candidate(const std::string& stream, const std::string& peer,
+                                      const std::string& candidate)
+{
+    Task t;
+    t.kind = Task::Kind::P2PCandidate;
+    t.stream = stream;
+    t.peer = peer;
+    t.data = candidate;
+    post(std::move(t));
+}
+
+void MediaFusionBridge::p2p_stop(const std::string& stream, const std::string& peer)
+{
+    Task t;
+    t.kind = Task::Kind::P2PStop;
+    t.stream = stream;
+    t.peer = peer;
     post(std::move(t));
 }
 
@@ -88,15 +173,104 @@ void MediaFusionBridge::worker_loop()
                 continue;
             }
         }
-        if (task.kind == Task::Kind::Start) {
+        switch (task.kind) {
+        case Task::Kind::Start:
             do_start(task);
-        } else {
+            break;
+        case Task::Kind::Stop:
             do_stop(task.stream);
+            break;
+        case Task::Kind::P2PRequest:
+            do_p2p_request(task);
+            break;
+        case Task::Kind::P2PAnswer:
+            do_p2p_answer(task);
+            break;
+        case Task::Kind::P2PCandidate:
+            do_p2p_candidate(task);
+            break;
+        case Task::Kind::P2PStop:
+            do_p2p_stop(task);
+            break;
         }
     }
     if (!active_stream_.empty()) {
         do_stop(active_stream_);
     }
+    for (const auto& peer : p2p_peers_) {
+        MediaFusionEngine::instance().p2p_close(app_, stream_, peer);
+    }
+    p2p_peers_.clear();
+}
+
+void MediaFusionBridge::do_p2p_request(const Task& task)
+{
+    if (stopping_.load()) {
+        return;
+    }
+    zn_info("[zms-bridge] p2p_request stream=%s peer=%s", task.stream.c_str(),
+            task.peer.c_str());
+    /* 确保本地喂流已激活；正常顺序下 stream.start 已先行一步。 */
+    if (active_stream_.empty()) {
+        if (feed_switch_) {
+            feed_switch_(true);
+        }
+        if (keyframe_request_) {
+            keyframe_request_();
+        }
+        if (!sleep_interruptible(150)) {
+            return;
+        }
+    }
+    if (keyframe_request_) {
+        keyframe_request_();
+    }
+    if (!MediaFusionEngine::instance().p2p_open(app_, stream_, task.peer)) {
+        zn_warn("[zms-bridge] p2p_open failed peer=%s", task.peer.c_str());
+        P2PSender s;
+        {
+            std::lock_guard<std::mutex> lk(sender_mtx_);
+            s = p2p_sender_;
+        }
+        if (s.closed) {
+            s.closed(stream_, task.peer, "p2p open failed");
+        }
+        return;
+    }
+    p2p_peers_.insert(task.peer);
+}
+
+void MediaFusionBridge::do_p2p_answer(const Task& task)
+{
+    if (stopping_.load()) {
+        return;
+    }
+    if (!MediaFusionEngine::instance().p2p_answer(app_, stream_, task.peer, task.data)) {
+        zn_warn("[zms-bridge] p2p_answer failed peer=%s", task.peer.c_str());
+        return;
+    }
+    zn_info("[zms-bridge] p2p_answer ok peer=%s sdp=%zu", task.peer.c_str(), task.data.size());
+    /* ICE/DTLS 建链后请求一个 IDR，让 P2P 首屏不用等下一个 GOP。 */
+    if (keyframe_request_ && sleep_interruptible(600)) {
+        keyframe_request_();
+    }
+}
+
+void MediaFusionBridge::do_p2p_candidate(const Task& task)
+{
+    if (stopping_.load()) {
+        return;
+    }
+    if (!MediaFusionEngine::instance().p2p_add_candidate(app_, stream_, task.peer, task.data)) {
+        zn_debug("[zms-bridge] p2p_candidate ignored peer=%s", task.peer.c_str());
+    }
+}
+
+void MediaFusionBridge::do_p2p_stop(const Task& task)
+{
+    zn_info("[zms-bridge] p2p_stop peer=%s", task.peer.c_str());
+    MediaFusionEngine::instance().p2p_close(app_, stream_, task.peer);
+    p2p_peers_.erase(task.peer);
 }
 
 void MediaFusionBridge::do_start(const Task& task)
@@ -164,7 +338,12 @@ void MediaFusionBridge::do_stop(const std::string& stream)
 
     /* 1. 停 WHIP 客户端。 */
     MediaFusionEngine::instance().whip_stop(app_, stream_);
-    /* 2. 停喂流。 */
+    /* 2. 关闭该路所有 P2P 会话。 */
+    for (const auto& peer : p2p_peers_) {
+        MediaFusionEngine::instance().p2p_close(app_, stream_, peer);
+    }
+    p2p_peers_.clear();
+    /* 3. 停喂流。 */
     if (feed_switch_) {
         feed_switch_(false);
     }

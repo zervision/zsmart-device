@@ -5,6 +5,7 @@
 #include <zn/util/log.h>
 
 #include <cstdio>
+#include <cstring>
 #include <utility>
 
 namespace zsmart::signaling {
@@ -96,6 +97,47 @@ void SignalingPlugin::cb_disconnected(void* user, int code, const char* reason)
     zn_warn("[signaling] disconnected code=%d reason=%s", code, reason ? reason : "");
 }
 
+void SignalingPlugin::cb_p2p_request(void* user, const char* stream, const char* peer)
+{
+    auto* self = static_cast<SignalingPlugin*>(user);
+    if (!self || !self->bridge_ || !stream || !peer) {
+        return;
+    }
+    zn_info("[signaling] p2p.request stream=%s peer=%s", stream, peer);
+    self->bridge_->p2p_request(stream, peer);
+}
+
+void SignalingPlugin::cb_p2p_answer(void* user, const char* stream, const char* peer,
+                                    const char* sdp)
+{
+    auto* self = static_cast<SignalingPlugin*>(user);
+    if (!self || !self->bridge_ || !stream || !peer || !sdp) {
+        return;
+    }
+    zn_info("[signaling] p2p.answer stream=%s peer=%s sdp=%zu", stream, peer, std::strlen(sdp));
+    self->bridge_->p2p_answer(stream, peer, sdp);
+}
+
+void SignalingPlugin::cb_p2p_candidate(void* user, const char* stream, const char* peer,
+                                       const char* candidate)
+{
+    auto* self = static_cast<SignalingPlugin*>(user);
+    if (!self || !self->bridge_ || !stream || !peer || !candidate) {
+        return;
+    }
+    self->bridge_->p2p_candidate(stream, peer, candidate);
+}
+
+void SignalingPlugin::cb_p2p_stop(void* user, const char* stream, const char* peer)
+{
+    auto* self = static_cast<SignalingPlugin*>(user);
+    if (!self || !self->bridge_ || !stream || !peer) {
+        return;
+    }
+    zn_info("[signaling] p2p.stop stream=%s peer=%s", stream, peer);
+    self->bridge_->p2p_stop(stream, peer);
+}
+
 bool SignalingPlugin::start(const ipc_mini::core::ProtocolContext& context)
 {
     if (running_.load()) {
@@ -112,6 +154,10 @@ bool SignalingPlugin::start(const ipc_mini::core::ProtocolContext& context)
     ops.on_turn_credentials = &SignalingPlugin::cb_turn_credentials;
     ops.on_connected = &SignalingPlugin::cb_connected;
     ops.on_disconnected = &SignalingPlugin::cb_disconnected;
+    ops.on_p2p_request = &SignalingPlugin::cb_p2p_request;
+    ops.on_p2p_answer = &SignalingPlugin::cb_p2p_answer;
+    ops.on_p2p_candidate = &SignalingPlugin::cb_p2p_candidate;
+    ops.on_p2p_stop = &SignalingPlugin::cb_p2p_stop;
 
     const char* streams[ZSIG_MAX_STREAMS] = {nullptr};
     int stream_count = 0;
@@ -155,6 +201,30 @@ bool SignalingPlugin::start(const ipc_mini::core::ProtocolContext& context)
         zsig_client_destroy(&client_);
         client_ = nullptr;
         return false;
+    }
+    if (bridge_) {
+        zsmart::transport::P2PSender sender;
+        sender.offer = [this](const std::string& stream, const std::string& to,
+                              const std::string& sdp) {
+            if (client_) {
+                (void)zsig_client_send_p2p_offer(client_, stream.c_str(), to.c_str(), sdp.c_str());
+            }
+        };
+        sender.candidate = [this](const std::string& stream, const std::string& to,
+                                  const std::string& cand) {
+            if (client_) {
+                (void)zsig_client_send_p2p_candidate(client_, stream.c_str(), to.c_str(),
+                                                     cand.c_str());
+            }
+        };
+        sender.closed = [this](const std::string& stream, const std::string& to,
+                               const std::string& reason) {
+            if (client_) {
+                (void)zsig_client_send_p2p_closed(client_, stream.c_str(), to.c_str(),
+                                                  reason.c_str());
+            }
+        };
+        bridge_->p2p_set_sender(std::move(sender));
     }
     if (context_.detection_source && config_.ai_detect) {
         detect_sub_ = context_.detection_source->subscribe(

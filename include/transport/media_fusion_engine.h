@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -64,6 +65,31 @@ public:
     /** 停服并释放（对应 init，可重复调用）。 */
     void shutdown();
 
+    /* ── 设备端 P2P（full ICE offerer 出流，经信令转发 SDP/候选） ───────── */
+    struct P2PCallbacks {
+        /** 参数：app, stream, peer, sdp */
+        std::function<void(const std::string&, const std::string&, const std::string&,
+                           const std::string&)>
+            on_offer;
+        /** 参数：app, stream, peer, sdp_frag（可含多行 a=candidate） */
+        std::function<void(const std::string&, const std::string&, const std::string&,
+                           const std::string&)>
+            on_candidates;
+        /** 参数：app, stream, peer, reason */
+        std::function<void(const std::string&, const std::string&, const std::string&,
+                           const std::string&)>
+            on_closed;
+    };
+
+    /** 设置 P2P 事件回调（引擎线程触发，回调内不要阻塞）。 */
+    void set_p2p_callbacks(P2PCallbacks cbs);
+    bool p2p_open(const std::string& app, const std::string& stream, const std::string& peer);
+    bool p2p_answer(const std::string& app, const std::string& stream, const std::string& peer,
+                    const std::string& sdp);
+    bool p2p_add_candidate(const std::string& app, const std::string& stream,
+                           const std::string& peer, const std::string& candidate);
+    void p2p_close(const std::string& app, const std::string& stream, const std::string& peer);
+
     const std::string& app() const noexcept { return opts_.app; }
     const std::string& stream() const noexcept { return opts_.stream; }
 
@@ -74,6 +100,14 @@ private:
     MediaFusionEngine& operator=(const MediaFusionEngine&) = delete;
 
     zms_live_ingest* ensure_ingest(const std::string& app, const std::string& stream);
+    void apply_p2p_cbs_locked();
+
+    static void p2p_cb_offer(void* user, const char* app, const char* stream, const char* peer,
+                             const char* sdp);
+    static void p2p_cb_candidates(void* user, const char* app, const char* stream,
+                                  const char* peer, const char* sdp_frag);
+    static void p2p_cb_closed(void* user, const char* app, const char* stream, const char* peer,
+                              const char* reason);
 
     Options opts_;
     zms_server* server_{nullptr};
@@ -81,6 +115,8 @@ private:
 
     mutable std::mutex mutex_;
     std::unordered_map<std::string, zms_live_ingest*> ingests_;  // "app/stream" -> ingest
+    std::mutex p2p_mtx_;
+    P2PCallbacks p2p_cbs_;
 
     std::atomic<bool> ready_{false};
     std::atomic<bool> init_tried_{false};
