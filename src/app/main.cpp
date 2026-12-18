@@ -23,17 +23,13 @@
 
 #include <zn/util/log.h>
 
-#include <json/json.h>
-
 #include <atomic>
 #include <cstdint>
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <vector>
 #include <thread>
@@ -135,153 +131,6 @@ std::string find_config_directory(int argc, char** argv, const char* argv0)
     return "/opt/zsmart/etc";
 }
 
-/** 推流目标/检测上报端点（旧 RTP-PS 目标字段仅余 stream/检测端点用途）。 */
-struct PushTarget {
-    std::string host{"127.0.0.1"};
-    int port{0};
-    std::string app{"live"};
-    std::string stream{"main"};
-    int stream_id{0};
-    uint32_t ssrc{0x5A4D0001u};
-    std::string detect_host{"127.0.0.1"};
-    int detect_port{0};
-};
-
-/** 从配置的 push 段读取推流目标；缺失则用默认值（P0 仅日志用）。 */
-PushTarget load_push_target(const std::string& config_dir)
-{
-    PushTarget target;
-    const std::string path = config_dir + "/ipc_mini.json";
-    std::ifstream in(path);
-    if (!in) {
-        return target;
-    }
-    std::stringstream ss;
-    ss << in.rdbuf();
-    Json::Value root;
-    Json::Reader reader;
-    if (!reader.parse(ss.str(), root, false) || !root.isObject()) {
-        return target;
-    }
-    const Json::Value& push = root["push"];
-    if (!push.isObject()) {
-        return target;
-    }
-    if (push["host"].isString()) target.host = push["host"].asString();
-    if (push["port"].isInt()) target.port = push["port"].asInt();
-    if (push["app"].isString()) target.app = push["app"].asString();
-    if (push["stream"].isString()) target.stream = push["stream"].asString();
-    if (push["stream_id"].isInt()) target.stream_id = push["stream_id"].asInt();
-    if (push["ssrc"].isUInt()) target.ssrc = push["ssrc"].asUInt();
-    if (push["detect_host"].isString()) target.detect_host = push["detect_host"].asString();
-    if (push["detect_port"].isInt()) target.detect_port = push["detect_port"].asInt();
-    return target;
-}
-
-/** 从配置的 events 段读取区域入侵 / 越界规则。 */
-std::vector<zsmart::event::Rule> load_rules(const std::string& config_dir)
-{
-    std::vector<zsmart::event::Rule> rules;
-    const std::string path = config_dir + "/ipc_mini.json";
-    std::ifstream in(path);
-    if (!in) {
-        return rules;
-    }
-    std::stringstream ss;
-    ss << in.rdbuf();
-    Json::Value root;
-    Json::Reader reader;
-    if (!reader.parse(ss.str(), root, false) || !root.isObject()) {
-        return rules;
-    }
-    const Json::Value& ev = root["events"];
-    if (!ev.isArray()) {
-        return rules;
-    }
-    for (const auto& e : ev) {
-        if (!e.isObject()) {
-            continue;
-        }
-        zsmart::event::Rule r;
-        if (e["name"].isString()) r.name = e["name"].asString();
-        const std::string type =
-            e["type"].isString() ? e["type"].asString() : "intrusion";
-        r.type = (type == "line_cross") ? zsmart::event::RuleType::LineCross
-                                        : zsmart::event::RuleType::Intrusion;
-        if (r.type == zsmart::event::RuleType::Intrusion) {
-            const Json::Value& poly = e["polygon"];
-            if (poly.isArray()) {
-                for (const auto& p : poly) {
-                    if (p.isArray() && p.size() >= 2) {
-                        r.polygon.push_back(
-                            {static_cast<float>(p[static_cast<Json::Value::ArrayIndex>(0)].asDouble()),
-                             static_cast<float>(p[static_cast<Json::Value::ArrayIndex>(1)].asDouble())});
-                    }
-                }
-            }
-            if (e["min_dwell_ms"].isInt()) r.min_dwell_ms = e["min_dwell_ms"].asInt();
-        } else {
-            const Json::Value& a = e["line_a"];
-            const Json::Value& b = e["line_b"];
-            if (a.isArray() && a.size() >= 2)
-                r.line_a = {static_cast<float>(a[static_cast<Json::Value::ArrayIndex>(0)].asDouble()),
-                            static_cast<float>(a[static_cast<Json::Value::ArrayIndex>(1)].asDouble())};
-            if (b.isArray() && b.size() >= 2)
-                r.line_b = {static_cast<float>(b[static_cast<Json::Value::ArrayIndex>(0)].asDouble()),
-                            static_cast<float>(b[static_cast<Json::Value::ArrayIndex>(1)].asDouble())};
-            if (e["direction"].isInt()) r.direction = e["direction"].asInt();
-        }
-        const Json::Value& cls = e["classes"];
-        if (cls.isArray()) {
-            for (const auto& c : cls) {
-                if (c.isInt()) r.classes.push_back(c.asInt());
-            }
-        }
-        const bool valid_intrusion =
-            r.type == zsmart::event::RuleType::Intrusion && r.polygon.size() >= 3;
-        if (valid_intrusion || r.type == zsmart::event::RuleType::LineCross) {
-            rules.push_back(std::move(r));
-        }
-    }
-    return rules;
-}
-
-/** 内嵌 Web 管理台配置。 */
-struct WebConfig {
-    bool enable{true};
-    int port{80};
-    std::string www{"www"};
-    std::string user;
-    std::string pass;
-};
-
-WebConfig load_web_config(const std::string& config_dir)
-{
-    WebConfig w;
-    const std::string path = config_dir + "/ipc_mini.json";
-    std::ifstream in(path);
-    if (!in) {
-        return w;
-    }
-    std::stringstream ss;
-    ss << in.rdbuf();
-    Json::Value root;
-    Json::Reader reader;
-    if (!reader.parse(ss.str(), root, false) || !root.isObject()) {
-        return w;
-    }
-    const Json::Value& web = root["web"];
-    if (!web.isObject()) {
-        return w;
-    }
-    if (web["enable"].isBool()) w.enable = web["enable"].asBool();
-    if (web["port"].isInt()) w.port = web["port"].asInt();
-    if (web["www"].isString()) w.www = web["www"].asString();
-    if (web["user"].isString()) w.user = web["user"].asString();
-    if (web["password"].isString()) w.pass = web["password"].asString();
-    return w;
-}
-
 /** 把 RuntimeConfig 中与设备管线相关的字段映射到 HisiliconPipelineOptions。 */
 void apply_runtime_config(const ipc_mini::config::RuntimeConfig& config,
                           ipc_mini::device_adapter::HisiliconPipelineOptions& device)
@@ -307,14 +156,40 @@ int main(int argc, char** argv)
 
     const std::string config_dir = find_config_directory(argc, argv, argv[0]);
     const std::string install_root = dirname_of(config_dir);
+    bool check_only = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--check-config") == 0) {
+            check_only = true;
+        }
+    }
 
     config::RuntimeConfig runtime_config;
+    config::ConfigDiagnostics diag;
     std::string config_error;
-    if (!config::load_runtime_config(config_dir, runtime_config, config_error)) {
+    if (!config::load_runtime_config(config_dir, runtime_config, config_error,
+                                     &diag)) {
         std::fprintf(stderr, "[zsmart] config error: %s\n", config_error.c_str());
         return 1;
     }
     config::resolve_runtime_paths(runtime_config, install_root);
+    if (runtime_config.streams.ai.enable) {
+        if (!path_is_file(runtime_config.streams.ai.model)) {
+            diag.warnings.push_back("streams.ai.model 文件不存在: " +
+                                    runtime_config.streams.ai.model);
+        }
+        if (!path_is_file(runtime_config.streams.ai.acl)) {
+            diag.warnings.push_back("streams.ai.acl 文件不存在: " +
+                                    runtime_config.streams.ai.acl);
+        }
+    }
+    if (check_only) {
+        std::printf("%s", config::format_config_diagnostics(diag).c_str());
+        std::printf("[zsmart] config OK (check only, 未启动设备)\n");
+        return 0;
+    }
+    for (const auto& warning : diag.warnings) {
+        std::fprintf(stderr, "[zsmart] config warning: %s\n", warning.c_str());
+    }
 
     device_adapter::HisiliconPipelineOptions device{};
     apply_runtime_config(runtime_config, device);
@@ -352,7 +227,7 @@ int main(int argc, char** argv)
 
     /* 进程内媒体引擎：SoC→MediaSource→zms 入站→引擎内置 WHIP 推到云端。
      * 把 zeroo-media-fusion 当同进程库集成，去掉 RTP-PS 本地回路与独立进程。 */
-    auto push = load_push_target(config_dir);
+    auto push = runtime_config.push;
     const auto& sig_cfg = runtime_config.signaling;
 
     transport::MediaFusionFeederPlugin::Config feed_cfg;
@@ -394,7 +269,7 @@ int main(int argc, char** argv)
     }
 
     /* 区域入侵规则引擎（跟踪 + 多边形/线段判定）。 */
-    const auto rules = load_rules(config_dir);
+    const auto rules = runtime_config.events;
     if (!rules.empty()) {
         app.add_protocol(
             std::make_unique<event::AlarmRulePlugin>(rules, push.stream));
@@ -410,14 +285,16 @@ int main(int argc, char** argv)
     /* 内嵌 Web 管理台（HTTP + 配置 API + 静态 SPA）。 */
     std::unique_ptr<web::ConfigApi> web_api;
     std::unique_ptr<web::HttpServer> web_server;
-    const WebConfig wcfg = load_web_config(config_dir);
+    const config::WebConfig wcfg = runtime_config.web;
     if (wcfg.enable) {
+        /* 写回只落 runtime_overrides.json，不动 config.json / profiles / advanced 模板。 */
         web_api = std::make_unique<web::ConfigApi>(
-            config_dir + "/ipc_mini.json", wcfg.user, wcfg.pass);
+            config_dir + "/runtime_overrides.json", diag.effective_json,
+            wcfg.user, wcfg.password);
         web::HttpServer::Options wopts;
         wopts.host = "0.0.0.0";
         wopts.port = wcfg.port;
-        wopts.www_root = install_root + "/" + wcfg.www;
+        wopts.www_root = wcfg.www;
         web::ConfigApi* api = web_api.get();
         web_server = std::make_unique<web::HttpServer>(
             wopts, [api](const web::HttpRequest& req, web::HttpResponse& resp) {

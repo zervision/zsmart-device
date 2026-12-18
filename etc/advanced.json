@@ -1,0 +1,93 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// zsmart-device · 高级配置（日常不用改）
+//
+// 与场景无关的全局默认值：WebRTC / 统一信令 / 推流 / Web 管理台 / 事件规则。
+// 加载顺序：本文件先加载，profiles/<profile>.json 与 config.json 后加载并覆盖
+//           同名键 —— 想临时改某项，写在 config.json 里即可。
+// 本文件的值均为占位默认值，不包含任何真实服务器地址与凭据。
+// ═══════════════════════════════════════════════════════════════════════════
+{
+  // ── WebRTC 预览（旧直连通道；与统一信令互斥，signaling.enable=1 时以信令为准）──
+  "webrtc": {
+    "enable": true,
+    // ★ 直连信令地址（ws:// 或 wss://）；接 zsignal 时用 config.json 的 signaling.url
+    "signaling_url": "ws://CHANGE_ME:8089/ws",
+    "signaling_token": "",
+    // 房间名：未写时取顶层 device_id
+    "preview": "sub",                  // 预览流：main | sub | ai
+    "send_detections": true,           // 未启用统一信令时，检测框坐标走 push.detect_* 上报
+    "disable_twcc": true,
+    "rolling_buffer_sec": 1,           // 关键帧滚动缓存（秒），0..30
+    "expected_bitrate_kbps": 500,
+    "max_viewers": 3,                  // 1..3
+    "ice_servers": [
+      { "urls": "stun:CHANGE_ME:3478" },
+      { "urls": "turn:CHANGE_ME:3478?transport=udp", "username": "", "credential": "" }
+    ]
+  },
+
+  // ── 统一信令（zsignal：按需推流，stream.start → 本地媒体引擎 WHIP 推流）────────
+  "signaling": {
+    "enable": true,
+    // ★ 实际地址写在 config.json 的 signaling.url（这里留空）
+    "url": "",
+    "token": "",
+    // device_id 未写时取顶层 device_id
+    "app": "live",
+    "streams": ["main"],               // 上报给云端的流列表（1..4 个）
+    // video_codec / audio_codec 由场景的 video_codec / audio_codec 自动派生
+    "ai_detect": true,                 // AI 检测框事件转发开关
+    "heartbeat_sec": 0,                // 应用层心跳间隔（秒，0=由 zsignal 默认）
+    "tls_verify": false,
+    "ca_file": "",
+    // 本地流媒体引擎（同进程 zms）：控制地址与本地 RTP-PS 收流端口（仅回环）
+    "engine": {
+      "url": "http://127.0.0.1:18090",
+      "secret": "",
+      "app": "live",
+      "stream": "main",
+      "rtp_port": 18554,
+      "pt": 96
+    }
+  },
+
+  // ── 推流目标（旧 RTP-PS 通道 + 检测坐标上报端点；port=0 时只打日志）──────────
+  "push": {
+    "host": "127.0.0.1",
+    "port": 0,
+    "app": "live",
+    "stream": "main",                  // stream_id 未写时由 stream 名推导（main=0 sub=1 ai=2）
+    "ssrc": 1514995713,
+    "detect_host": "127.0.0.1",
+    "detect_port": 0
+  },
+
+  // ── 内嵌 Web 管理台（HTTP + 配置 REST API + 离线 SPA）─────────────────────
+  "web": {
+    "enable": true,
+    "port": 80,
+    "www": "www",                      // 相对安装根目录（/opt/zsmart/www）
+    "user": "",                        // 非空时 REST API 要求 HTTP Basic 鉴权
+    "password": ""
+  },
+
+  // ── 事件规则：区域入侵（polygon + min_dwell_ms）/ 越界（line_a/line_b + direction）──
+  // 坐标为归一化 [0,1]；classes 为 YOLO 类别号（空=全部，0=person）
+  "events": [
+    {
+      "name": "zone_intrusion",
+      "type": "intrusion",
+      "polygon": [[0.2, 0.3], [0.8, 0.3], [0.8, 0.9], [0.2, 0.9]],
+      "min_dwell_ms": 2000,
+      "classes": [0]
+    },
+    {
+      "name": "line_cross",
+      "type": "line_cross",
+      "line_a": [0.1, 0.6],
+      "line_b": [0.9, 0.6],
+      "direction": 0,                  // 0=双向 1=a->b 2=b->a
+      "classes": [0]
+    }
+  ]
+}

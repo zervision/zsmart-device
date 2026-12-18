@@ -1,0 +1,37 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// zsmart-device · 设备配置入口（唯一需要手改的文件）
+//
+// 通常只需要改三处：
+//   profile         场景：security=安防（H264/AAC/录像） | smart_home=智能家居（H265/G711/省流）
+//   device_id       设备唯一标识（云端房间 / 流 ID）
+//   signaling.url   ★ 云端信令地址（部署前必须把 CHANGE_ME 换成真实地址）
+//
+// 其余键全部有默认值，不写也能跑：
+//   场景推荐值（码流 / 音频 / 录像 / AI）  → profiles/<profile>.json
+//   高级项（WebRTC / 信令 / 推流 / Web / 事件规则） → advanced.json
+//   管理台保存的修改（自动生成，优先级最高） → runtime_overrides.json
+// 加载顺序：advanced → profiles/<profile> → 本文件 → runtime_overrides（后者覆盖同名键）
+//
+// 排查配置：zsmart-device --check-config --config-dir <etc 目录>
+// 完整字段说明：docs/config.md
+// ═══════════════════════════════════════════════════════════════════════════
+{
+  // ★ 场景：security | smart_home
+  //   security   = 安防推荐：主 1920x1080 H264 + 子 1280x720 H264，AAC，录像开
+  //   smart_home = 智能家居：主 1920x1080 H265 + 子 1280x720 H265，G711U，录像关
+  "profile": "security",
+
+  // ★ 设备唯一标识：signaling.device_id / webrtc.room 未单独指定时由它填充
+  "device_id": "door-1",
+
+  "signaling": {
+    // ★ 云端 zsignal 信令地址（ws:// 或 wss://）
+    "url": "ws://CHANGE_ME:18090/ws"
+  },
+
+  "record": {
+    // 录像目录：建议独立盘绝对路径（security 场景默认开启录像）
+    "directory": "/mnt/sdcard/record"
+    // 可选：录像上传地址，例 "upload_url": "http://CHANGE_ME:8089/record/door-1"
+  }
+}

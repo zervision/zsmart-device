@@ -1,8 +1,10 @@
 #pragma once
 
 #include "config/stream_config.h"
+#include "event/rules.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -85,22 +87,76 @@ struct SignalingConfig {
     SignalingEngineConfig engine;
 };
 
+/** 推流目标（旧 RTP-PS 通道）+ 检测坐标上报端点（push 段）。port=0 时只打日志。 */
+struct PushConfig {
+    std::string host{"127.0.0.1"};
+    int port{0};
+    std::string app{"live"};
+    std::string stream{"main"};
+    int stream_id{0};
+    uint32_t ssrc{0x5A4D0001u};
+    std::string detect_host{"127.0.0.1"};
+    int detect_port{0};
+};
+
+/** 内嵌 Web 管理台（web 段）。 */
+struct WebConfig {
+    bool enable{true};
+    int port{80};
+    std::string www{"www"};
+    std::string user;
+    std::string password;
+};
+
 struct RuntimeConfig {
+    /** 场景名（profiles/<profile>.json）；空=未使用场景层。 */
+    std::string profile;
+    /** 设备唯一标识：未单独配置时填充 signaling.device_id / webrtc.room。 */
+    std::string device_id{"door-1"};
+    /** 生效的视频编码（h264 | h265），由各码流编码模式与顶层 video_codec 归一化得到。 */
+    std::string video_codec{"h264"};
+    /** 生效的音频编码（aac | g711u），由 audio.codec 与顶层 audio_codec 归一化得到。 */
+    std::string audio_codec{"g711u"};
     SensorConfig sensor;
     AudioConfig audio;
     StreamsConfig streams;
     RecordConfig record;
     WebRtcConfig webrtc;
     SignalingConfig signaling;
+    PushConfig push;
+    WebConfig web;
+    std::vector<zsmart::event::Rule> events;
 };
 
+/** 配置加载诊断：用于 --check-config 与告警输出。 */
+struct ConfigDiagnostics {
+    /** 按加载顺序记录的实际读取文件。 */
+    std::vector<std::string> files;
+    /** 未知键、占位值、废弃回退等告警（不阻止启动）。 */
+    std::vector<std::string> warnings;
+    /** 点分键路径 -> 来源层（advanced / profile:<name> / config / runtime_overrides）。 */
+    std::map<std::string, std::string> sources;
+    /** 合并归一化后的生效 JSON（Web GET /api/config 与 --check-config 使用）。 */
+    std::string effective_json;
+};
+
+/**
+ * 加载配置。分层顺序（后者覆盖同名键）：
+ *   advanced.json → profiles/<profile>.json → config.json → runtime_overrides.json
+ * 未找到 config.json 时回退旧版多文件配置（已废弃，会写入告警）。
+ */
 bool load_runtime_config(const std::string& config_directory,
                          RuntimeConfig& config,
-                         std::string& error);
+                         std::string& error,
+                         ConfigDiagnostics* diagnostics = nullptr);
 
+/** 把 ai.model / ai.acl / record.directory / web.www 的相对路径解析到安装根目录。 */
 void resolve_runtime_paths(RuntimeConfig& config,
                            const std::string& install_root);
 
 std::string format_streams_summary(const RuntimeConfig& config);
+
+/** --check-config 输出：加载顺序、段来源、告警与生效配置。 */
+std::string format_config_diagnostics(const ConfigDiagnostics& diagnostics);
 
 } // namespace ipc_mini::config

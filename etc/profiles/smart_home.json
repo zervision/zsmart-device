@@ -1,0 +1,88 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// 场景配置 · smart_home（智能家居推荐）
+//
+// 推荐标准（智能家居：最省带宽 / 存储）：
+//   主码流  1920x1080@15  H265_CBR  1200 kbps
+//   子码流  1280x720@15   H265       512 kbps（继承主码流编码）
+//   音频    G711U（带宽最省）
+//   录像    默认关闭（按需在管理台 / config.json 打开）
+//   AI      YOLOv8 按需启动（有事件时才推理）
+//
+// 由 config.json 的 "profile": "smart_home" 选中；同名键可在 config.json 覆盖。
+// 编码只写顶层 video_codec / audio_codec 一次：各码流 encoder.mode 与信令编码
+// 由加载器自动派生，无需重复书写，也不会出现互相矛盾的组合。
+// ═══════════════════════════════════════════════════════════════════════════
+{
+  // 编码单一真源（h264 | h265 / aac | g711u）
+  "video_codec": "h265",
+  "audio_codec": "g711u",
+
+  // ── 传感器（采集能力上限：分辨率 / 帧率不得超过此值）──────────────────────
+  "sensor": {
+    "name": "SC4336P",
+    "lane_mode": 0,
+    "width": 2560,
+    "height": 1440,
+    "fps": 30,
+    "wdr": 0
+  },
+
+  // ── 音频 ─────────────────────────────────────────────────────────────────
+  "audio": {
+    "enable": true,
+    "microphone": true
+    // codec 由 audio_codec 派生（G711U）
+  },
+
+  // ── 码流 ─────────────────────────────────────────────────────────────────
+  "streams": {
+    "main": {
+      // 主码流：智能家居标准 1920x1080@15 H265 1200 kbps
+      "enable": true,
+      "start": "boot",             // boot=开机即出流 | on_demand=按需
+      "encoder": {
+        // mode 由 video_codec 派生（H265_CBR）
+        "width": 1920,
+        "height": 1080,
+        "fps": 15,
+        "bitrate_kbps": 1200,
+        "svc": false
+      },
+      "osd": { "enable": true, "x": 32, "y": 32, "font_size": 32 }
+    },
+    "sub": {
+      // 子码流：智能家居标准 1280x720@15 H265 512 kbps
+      "enable": true,
+      "start": "on_demand",
+      "encoder": {
+        "width": 1280,
+        "height": 720,
+        "fps": 15,
+        "bitrate_kbps": 512
+      },
+      "osd": { "enable": true, "x": 32, "y": 32, "font_size": 32 }
+    },
+    "ai": {
+      // YOLOv8 识别流：按需启动，无人/无事件空闲 idle_stop_sec 秒后停
+      "enable": true,
+      "start": "on_demand",
+      "engine": "yolov8",
+      "model": "yolov8/yolov8_new_rpn.om",
+      "acl": "yolov8/acl.json",
+      "width": 640,
+      "height": 640,
+      "fps": 1,
+      "idle_stop_sec": 5
+    }
+  },
+
+  // ── 录像（智能家居默认关闭；需要时在 config.json 写 "record": {"enable": true}）──
+  "record": {
+    "enable": false,
+    "stream": "main",
+    "audio": true,
+    "segment_sec": 180,
+    "retain_sec": 3600,
+    "max_bytes_mb": 200
+  }
+}
