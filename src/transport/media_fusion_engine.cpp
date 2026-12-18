@@ -5,6 +5,7 @@
 
 #include <zms/server.h>
 #include <zms/core/module.h>
+#include <zms/ops/config/config.h>
 #include <zms/publish/ingest/common/stream_ingest.h>
 #include <zms/session/webrtc/webrtc_port.h>
 #include <zms/media/codec/codec_id.h>
@@ -57,8 +58,24 @@ bool MediaFusionEngine::init(const Options& opts)
         zn_info("[zms] module_load_dir=%s loaded=%d", opts_.module_dir.c_str(), n);
     }
 
-    /* 2. 创建并启动服务（内部装配模块、注入 WebRTC 端口、起 poller）。 */
+    /* 2. 业务模块早期装配（storage/webrtc 的 EARLY_INIT）：必须在 server 创建前
+     *    注入宿主扩展点与配置路径，否则存储模块的录制/回放路由不会挂载。 */
     const char* ini = opts_.config_ini.empty() ? nullptr : opts_.config_ini.c_str();
+    {
+        zms_config early_cfg;
+        zms_config_default(&early_cfg);
+        if (ini) {
+            (void)zms_config_load_ini(&early_cfg, ini);
+        }
+        zms_module_host mh;
+        std::memset(&mh, 0, sizeof(mh));
+        mh.size = static_cast<unsigned>(sizeof(mh));
+        mh.cfg = &early_cfg;
+        mh.config_path = ini;
+        zms_module_init_early(&mh);
+    }
+
+    /* 3. 创建并启动服务（内部装配模块、注入 WebRTC 端口、起 poller）。 */
     server_ = zms_server_create_from_ini(ini, nullptr);
     if (!server_) {
         zn_error("[zms] server create failed (ini=%s)",
