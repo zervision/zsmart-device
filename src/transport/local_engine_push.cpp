@@ -505,10 +505,20 @@ void LocalEnginePushBridge::do_start(const Task& task)
         }
     }
     if (!started) {
-        zn_warn("[local-engine] WHIP client failed to start stream=%s, rolling back",
-                task.stream.c_str());
-        do_stop(task.stream);
-        return;
+        const bool remote_engine = engine_.url.find("127.0.0.1") == std::string::npos &&
+                                   engine_.url.find("localhost") == std::string::npos;
+        if (remote_engine) {
+            /* 远端（云端）引擎本身就是媒体服务器：RTP-PS 已被 /index/api/rtp/open
+             * 直接接收并发布，WHIP 转发这一步对「引擎=云端」是多余的；
+             * 其失败不应回滚推流，否则观看页会拿不到流。 */
+            zn_warn("[local-engine] WHIP relay failed (remote engine), keep pushing stream=%s",
+                    task.stream.c_str());
+        } else {
+            zn_warn("[local-engine] WHIP client failed to start stream=%s, rolling back",
+                    task.stream.c_str());
+            do_stop(task.stream);
+            return;
+        }
     }
     active_stream_ = task.stream;
     active_whip_url_ = task.whip_url;
