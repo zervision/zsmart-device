@@ -4,7 +4,7 @@ let CONFIG = null;
 let CAP = null;
 let currentId = null;
 
-/* ---- 配置分段与字段（路径对应 ipc_mini.json） ---- */
+/* ---- 配置分段与字段（路径对应 config.json） ---- */
 const SECTIONS = [
   { id: 'device', title: '设备 / 传感器', fields: [
     { p: 'sensor.name',   l: '传感器型号', t: 'text' },

@@ -63,22 +63,25 @@ std::string json_str(const char* s)
 
 } // namespace
 
-ConfigApi::ConfigApi(std::string config_path, std::string user,
-                     std::string pass)
-    : config_path_(std::move(config_path)), user_(std::move(user)),
-      pass_(std::move(pass)), start_ms_(now_ms())
+ConfigApi::ConfigApi(std::string overrides_path, std::string base_config_json,
+                     std::string user, std::string pass)
+    : config_path_(std::move(overrides_path)),
+      base_config_json_(std::move(base_config_json)),
+      user_(std::move(user)), pass_(std::move(pass)), start_ms_(now_ms())
 {
 }
 
 std::string ConfigApi::read_config() const
 {
     std::ifstream in(config_path_, std::ios::binary);
-    if (!in) {
-        return "{}";
+    if (in) {
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        if (!ss.str().empty()) {
+            return ss.str();
+        }
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
+    return base_config_json_.empty() ? "{}" : base_config_json_;
 }
 
 bool ConfigApi::write_config(const std::string& json, std::string& err) const
