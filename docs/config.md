@@ -143,13 +143,14 @@ advanced.json → profiles/<profile>.json → config.json → runtime_overrides.
 
 | 键 | 类型 | 默认 | 说明 |
 |----|------|------|------|
-| `enable` | bool | false | 录像开关（security 场景 profile 默认开） |
-| `stream` | `main` \| `sub` | main | 录哪一路 |
-| `audio` | bool | true | 录像含音频 |
-| `segment_sec` | int 5..3600 | 300 | 分片时长 |
-| `retain_sec` | int 0..604800 | 3600 | 保留时长 |
-| `max_bytes_mb` | int 0..8192 | 200 | 总量上限 |
-| `directory` | string | /mnt/record | 录像目录；相对路径解析到安装根目录 |
+| `enable` | bool | false | 录像开关（security 场景 profile 默认开；**保存即热生效**） |
+| `stream` | `main` \| `sub` | main | 录哪一路（热生效） |
+| `format` | `ps` \| `mp4` \| `fmp4` | ps | 录像封装格式（热生效：切换会重启录制任务） |
+| `audio` | bool | true | 录像含音频（跟随 `audio.enable`，不单独生效） |
+| `segment_sec` | int 5..3600 | 300 | 分片时长 → storage `slot_max_second`（需重启） |
+| `retain_sec` | int 0..604800 | 3600 | 保留时长（存储按天回收，向上取整到天）（需重启） |
+| `max_bytes_mb` | int 0..8192 | 200 | 总量上限（向上取整到 GB）（需重启） |
+| `directory` | string | /mnt/record | 录像目录 → storage `dir`（需重启） |
 | `upload_url` | string | 空 | 上传地址（`http://` 开头，可留空） |
 | `upload_token` | string | 空 | 上传鉴权 token |
 
@@ -230,7 +231,9 @@ advanced.json → profiles/<profile>.json → config.json → runtime_overrides.
 - Web 管理台 `GET /api/config` 返回生效配置（`runtime_overrides.json` 存在时优先）；`POST /api/config` 只写入 `runtime_overrides.json`，不改写模板文件与注释；保存后自动重新加载配置并**热应用**，响应 `apply` 字段给出分类结果：
   - `applied`：在线生效（不断流）—— 主/子码流码率、帧率、OSD，音频开关/编码，事件规则 `events`；
   - `restarted`：进程内重建编码管线后生效（短暂断流，进程不退出）—— 分辨率、编码模式（H264/H265、CBR/AVBR）、SVC、子码流开关/启动时机、AI 流参数；
-  - `need_restart`：必须重启进程才能生效 —— 传感器/VI 参数（`sensor.*`）、`streams.main.enable`、信令/WebRTC/推流/Web 监听等非设备字段。
+  - `need_restart`：必须重启进程才能生效 —— 传感器/VI 参数（`sensor.*`）、`streams.main.enable`、信令/WebRTC/推流/Web 监听等非设备字段、录像的 `directory/segment_sec/retain_sec/max_bytes_mb`。
+
+录像配置与存储模块的对接：启动时设备进程把 `etc/zms.ini` + JSON `record.*` 合并生成 `etc/runtime_zms.ini`（复制 zms.ini 并重写 `[storage]` 的 `dir / default_format / slot_max_second / retention_days / capacity_gb`），引擎与 storage 模块都读这份文件；录制任务的启停由设备进程调本地引擎 HTTP 接口 `/index/api/storage/record/start|stop?channel=<stream>&format=<1|2|3>` 控制（`record.enable=true` 时还会让喂流插件常驻激活，保证没人看也能录）。
 
 ## 7. 旧配置迁移
 

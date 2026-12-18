@@ -151,6 +151,7 @@ export const NAV_GROUPS = [
           fields: [
             { p: 'record.enable', l: '启用录像', t: 'bool' },
             { p: 'record.stream', l: '录像流', t: 'segment', opts: [['main', '主码流'], ['sub', '子码流']], dep: 'record.enable' },
+            { p: 'record.format', l: '封装格式', t: 'segment', opts: [['ps', 'PS'], ['mp4', 'MP4'], ['fmp4', 'fMP4']], dep: 'record.enable', hint: '切换格式/录像流会重启录制任务；目录、分片、保留、上限改动需重启进程' },
             { p: 'record.audio', l: '含音频', t: 'bool', dep: 'record.enable' },
             { p: 'record.segment_sec', l: '分片时长', t: 'number', unit: 's', min: 1, dep: 'record.enable' },
             { p: 'record.retain_sec', l: '保留时长', t: 'number', unit: 's', min: 0, dep: 'record.enable' },

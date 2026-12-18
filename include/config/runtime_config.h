@@ -29,6 +29,8 @@ struct RecordConfig {
     bool enable{false};
     std::string stream{"main"};
     int stream_id{0};
+    /** 录像封装格式：ps | mp4 | fmp4。 */
+    std::string format{"ps"};
     bool audio{true};
     int segment_sec{300};
     int retain_sec{3600};

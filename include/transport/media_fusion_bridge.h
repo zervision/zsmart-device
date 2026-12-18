@@ -51,6 +51,9 @@ public:
                        const std::string& candidate) override;
     void p2p_stop(const std::string& stream, const std::string& peer) override;
 
+    /** 是否有活跃的云端推流会话（WHIP 已建立）。 */
+    bool pushing() const noexcept { return pushing_.load(); }
+
 private:
     struct Task {
         enum class Kind { Start, Stop, P2PRequest, P2PAnswer, P2PCandidate, P2PStop };
@@ -85,6 +88,7 @@ private:
     std::deque<Task> queue_;
     std::atomic<bool> stopping_{false};
     std::atomic<bool> shutdown_done_{false};
+    std::atomic<bool> pushing_{false};
 
     /* 仅工作线程访问 */
     std::string active_stream_;

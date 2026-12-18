@@ -228,6 +228,7 @@ add_executable(zsmart-device
     src/event/alarm_rule_plugin.cpp
     src/web/http_server.cpp
     src/web/config_api.cpp
+    src/record/record_controller.cpp
     device_adapter/src/ai_stream_publisher.cpp
     device_adapter/src/encoded_frame.cpp
     device_adapter/src/encoded_stream_channel.cpp

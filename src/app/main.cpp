@@ -20,6 +20,7 @@
 #include "event/alarm_rule_plugin.h"
 #include "web/http_server.h"
 #include "web/config_api.h"
+#include "record/record_controller.h"
 
 #include <zn/util/log.h>
 #include <json/json.h>
@@ -186,6 +187,9 @@ struct ConfigApplyState {
     std::string effective_json;
     ipc_mini::core::IDevicePipeline* device{nullptr};
     zsmart::event::AlarmRulePlugin* alarms{nullptr};
+    zsmart::record::RecordController* recorder{nullptr};
+    zsmart::transport::MediaFusionFeederPlugin* feeder{nullptr};
+    zsmart::transport::MediaFusionBridge* bridge{nullptr};
     std::mutex mutex;
 
     std::string apply()
@@ -235,6 +239,8 @@ struct ConfigApplyState {
         if (have_old) {
             json_diff(old_root, new_root, "", changed);
         }
+        std::vector<std::string> record_hot_fields;
+        std::vector<std::string> record_restart_fields;
         for (const auto& path : changed) {
             if (path == "events") {
                 if (alarms) {
@@ -243,6 +249,19 @@ struct ConfigApplyState {
                 } else if (!next.events.empty()) {
                     out["need_restart"].append("events");
                 }
+                continue;
+            }
+            /* 录像：任务开关/流/格式走本地存储 API 热生效；目录/分片/保留/容量是
+             * storage 模块初始化项（下次启动由 runtime_zms.ini 生成生效）。 */
+            if (path.rfind("record.", 0) == 0) {
+                const std::string key = path.substr(7);
+                if (key == "enable" || key == "stream" || key == "format") {
+                    record_hot_fields.push_back(path);
+                } else if (key == "directory" || key == "segment_sec" ||
+                           key == "retain_sec" || key == "max_bytes_mb") {
+                    record_restart_fields.push_back(path);
+                }
+                /* record.audio 跟随 audio.enable；upload_* 暂未实现。 */
                 continue;
             }
             /* 设备字段已由 device->apply_config 分类。 */
@@ -256,6 +275,29 @@ struct ConfigApplyState {
                 continue;
             }
             out["need_restart"].append(path);
+        }
+        for (const auto& f : record_restart_fields) {
+            out["need_restart"].append(f);
+        }
+        if (!record_hot_fields.empty() && recorder && feeder) {
+            feeder->set_keep_active(next.record.enable);
+            if (next.record.enable) {
+                feeder->set_active(true);
+            } else if (!bridge || !bridge->pushing()) {
+                feeder->set_active(false);
+            }
+            const auto rec = recorder->apply(next.record);
+            if (rec.ok) {
+                for (const auto& f : record_hot_fields) {
+                    out["applied"].append(f);
+                }
+            } else {
+                out["ok"] = false;
+                out["msg"] = rec.msg;
+                for (const auto& f : record_hot_fields) {
+                    out["need_restart"].append(f);
+                }
+            }
         }
         effective_json = diag.effective_json;
 
@@ -367,7 +409,11 @@ int main(int argc, char** argv)
         }
     }
     feed_cfg.stream_id = push.stream_id;
-    feed_cfg.zms_config = config_dir + "/zms.ini";
+    const std::string base_zms_ini = config_dir + "/zms.ini";
+    const std::string eff_zms_ini = record::write_effective_zms_ini(
+        base_zms_ini, config_dir + "/runtime_zms.ini", runtime_config.record);
+    feed_cfg.zms_config = eff_zms_ini.empty() ? base_zms_ini : eff_zms_ini;
+    std::printf("[zsmart] zms ini: %s\n", feed_cfg.zms_config.c_str());
     feed_cfg.module_dir = install_root + "/modules";
 
     auto feeder_owner = std::make_unique<transport::MediaFusionFeederPlugin>(feed_cfg);
@@ -378,8 +424,9 @@ int main(int argc, char** argv)
     }
     app.add_protocol(std::move(feeder_owner));
 
+    std::shared_ptr<transport::MediaFusionBridge> bridge;
     if (sig_cfg.enable) {
-        auto bridge = std::make_shared<transport::MediaFusionBridge>(
+        bridge = std::make_shared<transport::MediaFusionBridge>(
             feed_cfg.app, feed_cfg.stream,
             [feeder](bool active) { feeder->set_active(active); },
             [feeder]() { feeder->request_keyframe(); });
@@ -410,6 +457,21 @@ int main(int argc, char** argv)
     std::printf("[zsmart] start ok — running\n");
     std::fflush(stdout);
 
+    /* 本地录像：页面 record.enable 时常驻喂流并起录制任务（引擎 HTTP 控制）。 */
+    record::RecordController recorder;
+    recorder.configure(feed_cfg.zms_config, feed_cfg.app);
+    if (runtime_config.record.enable) {
+        if (feeder) {
+            feeder->set_keep_active(true);
+            feeder->set_active(true);
+        }
+        const auto rec = recorder.apply(runtime_config.record);
+        if (!rec.ok) {
+            std::fprintf(stderr, "[zsmart] record start failed: %s\n",
+                         rec.msg.c_str());
+        }
+    }
+
     /* 内嵌 Web 管理台（HTTP + 配置 API + 静态 SPA）。 */
     std::unique_ptr<web::ConfigApi> web_api;
     std::unique_ptr<web::HttpServer> web_server;
@@ -420,6 +482,9 @@ int main(int argc, char** argv)
     apply_state.effective_json = diag.effective_json;
     apply_state.device = app.device();
     apply_state.alarms = alarms;
+    apply_state.recorder = &recorder;
+    apply_state.feeder = feeder;
+    apply_state.bridge = bridge.get();
     if (wcfg.enable) {
         /* 写回只落 runtime_overrides.json，不动 config.json / profiles / advanced 模板。 */
         web_api = std::make_unique<web::ConfigApi>(

@@ -80,6 +80,10 @@ bool MediaFusionFeederPlugin::set_active(bool on)
     if (!running_.load()) {
         return false;
     }
+    if (!on && keep_active_.load()) {
+        /* 录像开启时常驻喂流：信令 stream.stop 只停 WHIP，不解除 MediaSource 订阅。 */
+        return true;
+    }
     if (on) {
         if (active_.load()) {
             return true;

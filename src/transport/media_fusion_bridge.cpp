@@ -323,6 +323,7 @@ void MediaFusionBridge::do_start(const Task& task)
     }
     active_stream_ = task.stream;
     active_whip_url_ = task.whip_url;
+    pushing_.store(true);
     /* 4. WHIP 建链（HTTP answer + ICE + DTLS，约几百 ms）完成后立刻请求一个 IDR：
      * 激活时那个 IDR 通常早于会话的 mux 就绪，云端会一直等下一个关键帧才提交发布
      * ——这就是之前首屏要等 ~10s、出现蓝条的直接原因。 */
@@ -350,6 +351,7 @@ void MediaFusionBridge::do_stop(const std::string& stream)
 
     active_stream_.clear();
     active_whip_url_.clear();
+    pushing_.store(false);
 }
 
 } // namespace zsmart::transport

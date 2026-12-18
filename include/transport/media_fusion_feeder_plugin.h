@@ -38,6 +38,9 @@ public:
 
     void set_demand_mode(bool on) { demand_mode_ = on; }
     bool set_active(bool on);
+    /** true：常驻喂流（本地录像需要 ingest 持续有帧），忽略信令发来的停流。 */
+    void set_keep_active(bool on) { keep_active_.store(on); }
+    bool keep_active() const noexcept { return keep_active_.load(); }
     bool is_active() const noexcept { return active_.load(); }
     /** 向编码器请求一个 IDR（WHIP 建立后/PLI 时用，保证首屏与丢包恢复）。 */
     bool request_keyframe();
@@ -52,6 +55,7 @@ private:
     uint64_t audio_sub_{0};
     std::atomic<bool> running_{false};
     std::atomic<bool> active_{false};
+    std::atomic<bool> keep_active_{false};
     bool demand_mode_{false};
 
     std::atomic<uint64_t> video_frames_{0};

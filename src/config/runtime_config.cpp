@@ -994,7 +994,7 @@ const std::set<std::string>* allowed_children(const std::string& path)
         "width", "height", "fps", "idle_stop_sec",
     };
     static const std::set<std::string> record = {
-        "enable", "stream", "audio", "segment_sec", "retain_sec",
+        "enable", "stream", "format", "audio", "segment_sec", "retain_sec",
         "max_bytes_mb", "directory", "upload_url", "upload_token",
         "file", "dir", /* 旧版别名 */
     };
@@ -1241,6 +1241,11 @@ bool validate_config(const RuntimeConfig& config, std::string& error)
             error = "record.stream 只能是 main 或 sub";
             return false;
         }
+        if (record.format != "ps" && record.format != "mp4" &&
+            record.format != "fmp4") {
+            error = "record.format 只能是 ps / mp4 / fmp4";
+            return false;
+        }
         if (record.segment_sec < 5 || record.segment_sec > 3600) {
             error = "record.segment_sec 必须在 5..3600";
             return false;
@@ -1435,6 +1440,8 @@ bool parse_merged_config(const Json::Value& root, RuntimeConfig& config,
                            config.record.enable, error) ||
             !optional_string(record, "record", "stream", "main",
                              config.record.stream, error) ||
+            !optional_string(record, "record", "format", "ps",
+                             config.record.format, error) ||
             !optional_bool(record, "record", "audio", true,
                            config.record.audio, error) ||
             !optional_int(record, "record", "segment_sec", 300,
