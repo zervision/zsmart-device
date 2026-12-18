@@ -1,96 +1,22 @@
 'use strict';
 
-let CONFIG = null;
-let CAP = null;
-let currentId = null;
+import { PREVIEW, NAV_GROUPS, findSection, configSections } from './schema.js';
 
-/* ---- 配置分段与字段（路径对应 config.json） ---- */
-const SECTIONS = [
-  { id: 'device', title: '设备 / 传感器', fields: [
-    { p: 'sensor.name',   l: '传感器型号', t: 'text' },
-    { p: 'sensor.width',  l: '采集宽',     t: 'number' },
-    { p: 'sensor.height', l: '采集高',     t: 'number' },
-    { p: 'sensor.fps',    l: '采集帧率',   t: 'number' },
-    { p: 'sensor.wdr',    l: 'WDR 模式',   t: 'number' },
-    { p: 'sensor.lane_mode', l: 'Lane 模式', t: 'number' },
-  ]},
-  { id: 'audio', title: '音频', fields: [
-    { p: 'audio.enable',     l: '启用音频',   t: 'bool' },
-    { p: 'audio.microphone', l: '麦克风输入', t: 'bool' },
-    { p: 'audio.codec',      l: '编码',       t: 'select', opts: [['G711U','G711U'],['AAC','AAC']] },
-  ]},
-  { id: 'main', title: '视音频 / 主码流', fields: [
-    { p: 'streams.main.enable',  l: '启用',   t: 'bool' },
-    { p: 'streams.main.start',   l: '启动时机', t: 'select', opts: [['boot','开机'],['on_demand','按需']] },
-    { p: 'streams.main.encoder.mode', l: '编码模式', t: 'select',
-      opts: [['H264_CBR','H264 CBR'],['H264_VBR','H264 VBR'],['H265_CBR','H265 CBR'],['H265_VBR','H265 VBR']] },
-    { p: 'streams.main.encoder.width',  l: '宽',       t: 'number' },
-    { p: 'streams.main.encoder.height', l: '高',       t: 'number' },
-    { p: 'streams.main.encoder.fps',    l: '帧率',     t: 'number' },
-    { p: 'streams.main.encoder.bitrate_kbps', l: '码率(kbps)', t: 'number' },
-    { p: 'streams.main.encoder.svc',    l: 'SVC',      t: 'bool' },
-    { p: 'streams.main.osd.enable',     l: 'OSD 时间', t: 'bool' },
-    { p: 'streams.main.osd.x',          l: 'OSD X',    t: 'number' },
-    { p: 'streams.main.osd.y',          l: 'OSD Y',    t: 'number' },
-    { p: 'streams.main.osd.font_size',  l: 'OSD 字号', t: 'number' },
-  ]},
-  { id: 'sub', title: '视音频 / 子码流', fields: [
-    { p: 'streams.sub.enable',  l: '启用',   t: 'bool' },
-    { p: 'streams.sub.start',   l: '启动时机', t: 'select', opts: [['boot','开机'],['on_demand','按需']] },
-    { p: 'streams.sub.encoder.mode', l: '编码模式', t: 'select',
-      opts: [['inherit','继承主码流'],['H264_CBR','H264 CBR'],['H264_VBR','H264 VBR'],['H265_CBR','H265 CBR'],['H265_VBR','H265 VBR']] },
-    { p: 'streams.sub.encoder.width',  l: '宽',       t: 'number' },
-    { p: 'streams.sub.encoder.height', l: '高',       t: 'number' },
-    { p: 'streams.sub.encoder.fps',    l: '帧率',     t: 'number' },
-    { p: 'streams.sub.encoder.bitrate_kbps', l: '码率(kbps)', t: 'number' },
-  ]},
-  { id: 'ai', title: 'AI 智能分析', gate: (c) => !!c.aiEngine, fields: [
-    { p: 'streams.ai.enable',  l: '启用 AI',   t: 'bool' },
-    { p: 'streams.ai.start',   l: '启动时机', t: 'select', opts: [['boot','开机'],['on_demand','按需']] },
-    { p: 'streams.ai.engine',  l: '引擎',      t: 'text' },
-    { p: 'streams.ai.model',   l: '模型',      t: 'text' },
-    { p: 'streams.ai.acl',     l: 'ACL 配置',  t: 'text' },
-    { p: 'streams.ai.width',   l: '输入宽',    t: 'number' },
-    { p: 'streams.ai.height',  l: '输入高',    t: 'number' },
-    { p: 'streams.ai.fps',     l: '推理帧率',  t: 'number' },
-    { p: 'streams.ai.idle_stop_sec', l: '空闲停止(s)', t: 'number' },
-  ]},
-  { id: 'record', title: '录像', fields: [
-    { p: 'record.enable',       l: '启用录像', t: 'bool' },
-    { p: 'record.stream',       l: '录像流',   t: 'select', opts: [['main','主码流'],['sub','子码流']] },
-    { p: 'record.audio',        l: '含音频',   t: 'bool' },
-    { p: 'record.segment_sec',  l: '分片秒',   t: 'number' },
-    { p: 'record.retain_sec',   l: '保留秒',   t: 'number' },
-    { p: 'record.max_bytes_mb', l: '总量上限(MB)', t: 'number' },
-    { p: 'record.directory',    l: '目录',     t: 'text' },
-    { p: 'record.upload_url',   l: '上传地址', t: 'text', wide: true },
-  ]},
-  { id: 'webrtc', title: 'WebRTC 预览', fields: [
-    { p: 'webrtc.enable',        l: '启用',     t: 'bool' },
-    { p: 'webrtc.signaling_url', l: '信令地址', t: 'text', wide: true },
-    { p: 'webrtc.room',          l: '房间',     t: 'text' },
-    { p: 'webrtc.preview',       l: '预览流',   t: 'select', opts: [['main','主码流'],['sub','子码流'],['ai','AI']] },
-    { p: 'webrtc.send_detections', l: '发送检测坐标', t: 'bool' },
-    { p: 'webrtc.max_viewers',   l: '最大观看数', t: 'number' },
-  ]},
-  { id: 'push', title: '推流 / 检测上报', fields: [
-    { p: 'push.host',        l: 'zmedia-fusion 主机', t: 'text' },
-    { p: 'push.port',        l: 'RTP 端口(0=日志)',  t: 'number' },
-    { p: 'push.app',         l: 'app',   t: 'text' },
-    { p: 'push.stream',      l: 'stream', t: 'text' },
-    { p: 'push.stream_id',   l: '推流路', t: 'number' },
-    { p: 'push.detect_host', l: '检测上报主机', t: 'text' },
-    { p: 'push.detect_port', l: '检测上报端口(0=关)', t: 'number' },
-  ]},
-  { id: 'events', title: '事件规则（区域入侵 / 越界）', fields: [
-    { p: '__events', l: '规则（JSON 数组）', t: 'textarea', wide: true },
-  ]},
-];
+const state = {
+  config: null,      /* 当前编辑中的配置对象 */
+  baseline: '',      /* 上次从设备读取/保存成功的配置快照（JSON 串） */
+  cap: null,         /* /api/capabilities */
+  uptime: 0,         /* /api/status uptime_s */
+  currentId: PREVIEW.id,
+  eventsError: '',   /* 事件规则 JSON 编辑器当前错误 */
+  controls: [],      /* 当前页面的字段控件集合 */
+};
 
 /* ---- 工具 ---- */
 function getPath(obj, path) {
   return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 }
+
 function setPath(obj, path, val) {
   const ks = path.split('.');
   let o = obj;
@@ -100,6 +26,7 @@ function setPath(obj, path, val) {
   }
   o[ks[ks.length - 1]] = val;
 }
+
 function el(tag, cls, txt) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -107,20 +34,266 @@ function el(tag, cls, txt) {
   return e;
 }
 
-/* ---- 渲染 ---- */
+function fmtUptime(s) {
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${h}h${m}m`;
+}
+
+function toast(msg, kind) {
+  const wrap = document.getElementById('toastWrap');
+  const t = el('div', 'toast ' + (kind || 'ok'), msg);
+  wrap.appendChild(t);
+  setTimeout(() => {
+    t.classList.add('out');
+    setTimeout(() => t.remove(), 260);
+  }, 4200);
+}
+
+/* ---- 字段校验（DOM 无关，保存前对全量字段复用） ---- */
+function validateField(f, cfg) {
+  if (f.dep && !getPath(cfg, f.dep)) {
+    return '';
+  }
+  if (f.t === 'events') {
+    return state.eventsError || '';
+  }
+  if (f.t === 'number') {
+    const v = getPath(cfg, f.p);
+    if (v === null || v === undefined || typeof v !== 'number' || Number.isNaN(v)) {
+      return '请输入数字';
+    }
+    if (f.min != null && v < f.min) return `不能小于 ${f.min}`;
+    if (f.max != null && v > f.max) return `不能大于 ${f.max}`;
+    if (f.check) return f.check(v, cfg) || '';
+  }
+  return '';
+}
+
+/* ---- 字段控件 ---- */
+function makeField(f) {
+  const cfg = state.config;
+  const wrap = el('div', 'field' + (f.wide ? ' wide' : ''));
+  let errEl = null;
+
+  const showError = (msg) => {
+    if (!errEl) {
+      errEl = el('div', 'err-text');
+      errEl.hidden = true;
+      wrap.appendChild(errEl);
+    }
+    if (msg) {
+      errEl.textContent = msg;
+      errEl.hidden = false;
+      wrap.classList.add('has-error');
+    } else {
+      errEl.hidden = true;
+      wrap.classList.remove('has-error');
+    }
+  };
+
+  const appendHint = () => {
+    if (f.hint) wrap.appendChild(el('div', 'field-hint', f.hint));
+  };
+
+  const ctl = {
+    f,
+    wrap,
+    setDisabled: (d) => { wrap.classList.toggle('is-disabled', d); },
+    showError,
+  };
+
+  /* 开关 */
+  if (f.t === 'bool') {
+    wrap.classList.add('boolean');
+    const row = el('div', 'bool-row');
+    row.appendChild(el('span', 'field-label', f.l));
+    const sw = el('label', 'switch');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = !!getPath(cfg, f.p);
+    input.onchange = () => {
+      setPath(state.config, f.p, input.checked);
+      afterChange();
+    };
+    sw.appendChild(input);
+    sw.appendChild(el('span', 'track'));
+    row.appendChild(sw);
+    wrap.appendChild(row);
+    appendHint();
+    ctl.setDisabled = (d) => {
+      input.disabled = d;
+      wrap.classList.toggle('is-disabled', d);
+    };
+    return ctl;
+  }
+
+  wrap.appendChild(el('label', 'field-label', f.l));
+
+  /* 分段选择 */
+  if (f.t === 'segment') {
+    const seg = el('div', 'seg');
+    const cur = getPath(cfg, f.p);
+    const btns = [];
+    (f.opts || []).forEach(([v, text]) => {
+      const b = el('button', 'seg-btn' + (cur === v ? ' active' : ''), text);
+      b.type = 'button';
+      b.onclick = () => {
+        btns.forEach((x) => x.btn.classList.remove('active'));
+        b.classList.add('active');
+        setPath(state.config, f.p, v);
+        afterChange();
+      };
+      btns.push({ btn: b, v });
+      seg.appendChild(b);
+    });
+    wrap.appendChild(seg);
+    appendHint();
+    ctl.setDisabled = (d) => {
+      btns.forEach((x) => { x.btn.disabled = d; });
+      wrap.classList.toggle('is-disabled', d);
+    };
+    return ctl;
+  }
+
+  /* 下拉选择 */
+  if (f.t === 'select') {
+    const sel = document.createElement('select');
+    (f.opts || []).forEach(([v, text]) => {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = text;
+      sel.appendChild(o);
+    });
+    const cur = getPath(cfg, f.p);
+    if (cur != null) sel.value = String(cur);
+    sel.onchange = () => {
+      setPath(state.config, f.p, sel.value);
+      afterChange();
+    };
+    wrap.appendChild(sel);
+    appendHint();
+    ctl.setDisabled = (d) => {
+      sel.disabled = d;
+      wrap.classList.toggle('is-disabled', d);
+    };
+    return ctl;
+  }
+
+  /* 事件规则 JSON 编辑器 */
+  if (f.t === 'events') {
+    const ta = document.createElement('textarea');
+    ta.className = 'code';
+    ta.spellcheck = false;
+    const ev = cfg.events;
+    ta.value = Array.isArray(ev) ? JSON.stringify(ev, null, 2) : '[]';
+    ta.oninput = () => {
+      try {
+        const parsed = JSON.parse(ta.value);
+        if (!Array.isArray(parsed)) throw new Error('顶层需为数组');
+        state.config.events = parsed;
+        state.eventsError = '';
+      } catch (e) {
+        state.eventsError = 'JSON 无效：' + e.message;
+      }
+      afterChange();
+    };
+    wrap.appendChild(ta);
+    appendHint();
+    ctl.setDisabled = (d) => {
+      ta.disabled = d;
+      wrap.classList.toggle('is-disabled', d);
+    };
+    return ctl;
+  }
+
+  /* 文本 / 数值 */
+  const box = el('div', 'input-wrap');
+  const input = document.createElement('input');
+  if (f.t === 'number') {
+    input.type = 'number';
+    if (f.min != null) input.min = String(f.min);
+    if (f.max != null) input.max = String(f.max);
+    const v = getPath(cfg, f.p);
+    input.value = v == null ? '' : String(v);
+    input.oninput = () => {
+      const raw = input.value;
+      setPath(state.config, f.p, raw === '' ? null : Number(raw));
+      afterChange();
+    };
+  } else {
+    input.type = 'text';
+    const v = getPath(cfg, f.p);
+    input.value = v == null ? '' : String(v);
+    input.oninput = () => {
+      setPath(state.config, f.p, input.value);
+      afterChange();
+    };
+  }
+  box.appendChild(input);
+  if (f.unit) box.appendChild(el('span', 'unit', f.unit));
+  wrap.appendChild(box);
+  appendHint();
+  ctl.setDisabled = (d) => {
+    input.disabled = d;
+    wrap.classList.toggle('is-disabled', d);
+  };
+  return ctl;
+}
+
+/* ---- 脏状态与联动 ---- */
+function refreshDirty() {
+  /* 事件 JSON 正在编辑且暂不合法时也算未保存，允许点保存看到错误提示 */
+  const dirty = JSON.stringify(state.config) !== state.baseline || !!state.eventsError;
+  const bar = document.getElementById('savebar');
+  const saveBtn = document.getElementById('saveBtn');
+  const revertBtn = document.getElementById('revertBtn');
+  bar.classList.toggle('dirty', dirty);
+  document.getElementById('saveState').textContent = dirty ? '有未保存的更改' : '已与设备同步';
+  saveBtn.disabled = !dirty;
+  revertBtn.disabled = !dirty;
+}
+
+function afterChange() {
+  for (const c of state.controls) {
+    const disabled = !!(c.f.dep && !getPath(state.config, c.f.dep));
+    c.setDisabled(disabled);
+    c.showError(disabled ? '' : validateField(c.f, state.config));
+  }
+  refreshDirty();
+}
+
+/* ---- 导航 ---- */
 function renderNav() {
   const nav = document.getElementById('nav');
   nav.innerHTML = '';
-  SECTIONS.forEach((sec) => {
-    const gated = sec.gate ? !sec.gate(CAP || {}) : false;
-    const item = el('div', 'item' + (gated ? ' disabled' : ''), sec.title);
-    if (!gated) item.onclick = () => selectSection(sec.id);
+
+  const makeItem = (sec, gated) => {
+    const active = state.currentId === sec.id;
+    const item = el('div', 'item' + (active ? ' active' : '') + (gated ? ' disabled' : ''));
+    item.appendChild(el('span', 'item-label', sec.title));
+    if (gated) {
+      item.appendChild(el('span', 'badge', '不支持'));
+      item.title = '当前设备能力不支持';
+    } else {
+      item.onclick = () => selectSection(sec.id);
+    }
     nav.appendChild(item);
+  };
+
+  nav.appendChild(el('div', 'group', '预览'));
+  makeItem(PREVIEW, false);
+  NAV_GROUPS.forEach((g) => {
+    nav.appendChild(el('div', 'group', g.title));
+    g.items.forEach((it) => {
+      const gated = !!(it.gate && !it.gate(state.cap || {}));
+      makeItem(it, gated);
+    });
   });
 }
 
 function renderDevInfo() {
-  const c = CAP || {};
+  const c = state.cap || {};
   const res = c.width ? `${c.width}x${c.height}@${c.fps}` : '';
   const badges = [];
   if (c.h265) badges.push('H265');
@@ -131,115 +304,250 @@ function renderDevInfo() {
     `${c.sensor || 'sensor'} ${res}  [${badges.join(' | ')}]`;
 }
 
-function renderForm(sec) {
-  document.getElementById('sectionTitle').textContent = sec.title;
-  const form = document.getElementById('form');
-  form.innerHTML = '';
-  sec.fields.forEach((f) => {
-    const wrap = el('div', 'field' + (f.wide ? ' wide' : ''));
-    wrap.appendChild(el('label', null, f.l));
-    let input;
-    if (f.t === 'textarea') {
-      input = document.createElement('textarea');
-      input.value = JSON.stringify(CONFIG.events || [], null, 2);
-      input.oninput = () => {
-        try { CONFIG.events = JSON.parse(input.value); input.style.borderColor = ''; }
-        catch (e) { input.style.borderColor = '#d9534f'; }
-      };
-    } else if (f.t === 'bool') {
-      const line = el('div', 'checkline');
-      input = document.createElement('input');
-      input.type = 'checkbox';
-      input.checked = !!getPath(CONFIG, f.p);
-      input.onchange = () => setPath(CONFIG, f.p, input.checked);
-      line.appendChild(input);
-      wrap.appendChild(line);
-      form.appendChild(wrap);
-      return;
-    } else if (f.t === 'select') {
-      input = document.createElement('select');
-      (f.opts || []).forEach(([v, label]) => {
-        const o = document.createElement('option');
-        o.value = v; o.textContent = label;
-        input.appendChild(o);
-      });
-      input.value = getPath(CONFIG, f.p);
-      input.onchange = () => setPath(CONFIG, f.p, input.value);
-    } else if (f.t === 'number') {
-      input = document.createElement('input');
-      input.type = 'number';
-      input.value = getPath(CONFIG, f.p);
-      input.onchange = () => setPath(CONFIG, f.p, Number(input.value));
-    } else {
-      input = document.createElement('input');
-      input.type = 'text';
-      input.value = getPath(CONFIG, f.p) == null ? '' : getPath(CONFIG, f.p);
-      input.oninput = () => setPath(CONFIG, f.p, input.value);
-    }
-    wrap.appendChild(input);
-    form.appendChild(wrap);
+/* ---- 页面渲染 ---- */
+function renderConfigSection(body, section) {
+  (section.groups || []).forEach((g) => {
+    const card = el('section', 'card');
+    if (g.title) card.appendChild(el('div', 'card-title', g.title));
+    const grid = el('div', 'fields');
+    g.fields.forEach((f) => {
+      const ctl = makeField(f);
+      state.controls.push(ctl);
+      grid.appendChild(ctl.wrap);
+    });
+    card.appendChild(grid);
+    body.appendChild(card);
   });
+  body.appendChild(el('p', 'page-hint',
+    '提示：结构性配置（传感器 / 编码 / 流）保存后可能需重启进程生效；保存结果会明确提示生效范围。'));
+}
+
+function renderPreview(body) {
+  const card = el('section', 'card preview-card');
+  const ph = el('div', 'preview-ph');
+  ph.appendChild(el('div', 'ph-icon', '▶'));
+  ph.appendChild(el('div', 'ph-title', '实时预览尚未接入'));
+  ph.appendChild(el('p', 'ph-desc',
+    '本机不再内置 WebRTC 传输栈，实时画面将由 zeroo-media-fusion 的 WebRTC 预览提供（后续版本接入）。'));
+
+  const w = (state.config && state.config.webrtc) || {};
+  const info = el('div', 'kv-list');
+  const previewName = { main: '主码流', sub: '子码流', ai: 'AI' }[w.preview] || w.preview || '—';
+  const rows = [
+    ['启用', w.enable ? '是' : '否'],
+    ['信令地址', w.signaling_url || '（未配置）'],
+    ['房间 / 设备标识', w.room || '（未配置）'],
+    ['预览流', previewName],
+  ];
+  rows.forEach(([k, v]) => {
+    const r = el('div', 'kv');
+    r.appendChild(el('span', 'k', k));
+    r.appendChild(el('span', 'v', String(v)));
+    info.appendChild(r);
+  });
+  ph.appendChild(info);
+
+  const btn = el('button', 'ghost', '前往 WebRTC 预览配置');
+  btn.type = 'button';
+  btn.onclick = () => selectSection('webrtc');
+  ph.appendChild(btn);
+
+  card.appendChild(ph);
+  body.appendChild(card);
+}
+
+function renderSystem(body) {
+  const c = state.cap || {};
+  const card = el('section', 'card');
+  card.appendChild(el('div', 'card-title', '设备能力'));
+  const info = el('div', 'kv-list');
+  const rows = [
+    ['传感器', c.sensor || '—'],
+    ['采集分辨率', c.width ? `${c.width}×${c.height}@${c.fps}` : '—'],
+    ['视频编码', c.h265 ? 'H.265 / H.264' : 'H.264'],
+    ['音频', c.audio ? '已启用' : '未启用'],
+    ['AI', c.ai ? `已启用（${c.aiEngine || '—'}）` : '未启用'],
+    ['录像', c.record ? '已启用' : '未启用'],
+    ['事件规则', `${c.events != null ? c.events : 0} 条`],
+    ['运行时间', fmtUptime(state.uptime)],
+  ];
+  rows.forEach(([k, v]) => {
+    const r = el('div', 'kv');
+    r.appendChild(el('span', 'k', k));
+    r.appendChild(el('span', 'v', String(v)));
+    info.appendChild(r);
+  });
+  card.appendChild(info);
+  body.appendChild(card);
+
+  const card2 = el('section', 'card');
+  card2.appendChild(el('div', 'card-title', '配置生效说明'));
+  const info2 = el('div', 'kv-list');
+  const notes = [
+    ['即时生效', '开关类项（如录像、检测上报）保存后立即生效'],
+    ['重启编码管线', '码流编码参数变更时按需重建编码管线'],
+    ['需重启进程', '传感器等结构性配置变更需重启 zsmart-device 进程'],
+  ];
+  notes.forEach(([k, v]) => {
+    const r = el('div', 'kv');
+    r.appendChild(el('span', 'k', k));
+    r.appendChild(el('span', 'v', v));
+    info2.appendChild(r);
+  });
+  card2.appendChild(info2);
+  body.appendChild(card2);
+}
+
+function renderSection() {
+  const { section, group } = findSection(state.currentId);
+  const body = document.getElementById('body');
+  const bar = document.getElementById('savebar');
+  body.innerHTML = '';
+  state.controls = [];
+  state.eventsError = '';
+
+  document.getElementById('crumb').textContent = group ? group.title : '';
+  document.getElementById('sectionTitle').textContent = section.title;
+
+  const kind = section.kind || 'config';
+  if (kind === 'preview') {
+    bar.hidden = true;
+    renderPreview(body);
+  } else if (kind === 'system') {
+    bar.hidden = true;
+    renderSystem(body);
+  } else {
+    bar.hidden = false;
+    renderConfigSection(body, section);
+    afterChange();
+  }
 }
 
 function selectSection(id) {
-  currentId = id;
-  [...document.querySelectorAll('.sidenav .item')].forEach((n) => n.classList.remove('active'));
-  const sec = SECTIONS.find((s) => s.id === id);
+  state.currentId = id;
   renderNav();
-  // re-highlight
-  [...document.querySelectorAll('.sidenav .item')].forEach((n) => {
-    if (n.textContent === sec.title) n.classList.add('active');
-  });
-  renderForm(sec);
-  document.getElementById('saveMsg').textContent = '';
+  renderSection();
+  document.getElementById('content').scrollTop = 0;
 }
 
+/* ---- 保存 / 放弃 / 重新加载 ---- */
 async function save() {
-  const msg = document.getElementById('saveMsg');
-  msg.className = 'msg';
+  const errs = [];
+  let firstId = null;
+  for (const sec of configSections()) {
+    for (const g of (sec.groups || [])) {
+      for (const f of g.fields) {
+        const e = validateField(f, state.config);
+        if (e) {
+          if (!firstId) firstId = sec.id;
+          errs.push(`${sec.title} · ${f.l}：${e}`);
+        }
+      }
+    }
+  }
+  if (errs.length) {
+    if (firstId && firstId !== state.currentId) {
+      selectSection(firstId);
+    }
+    toast('无法保存：' + errs.join('；'), 'err');
+    return;
+  }
+
   const btn = document.getElementById('saveBtn');
   btn.disabled = true;
   try {
     const r = await fetch('/api/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(CONFIG),
+      body: JSON.stringify(state.config),
     });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.code === 0) {
-      msg.textContent = '已保存。结构性配置需重启进程生效。';
+      state.baseline = JSON.stringify(state.config);
+      const ap = j.apply || null;
+      let msg;
+      let kind = 'ok';
+      if (!ap) {
+        msg = '已保存，需重启进程生效。';
+        kind = 'warn';
+      } else if (ap.ok === false) {
+        msg = '已保存，但应用失败：' + (ap.msg || '未知错误');
+        kind = 'err';
+      } else {
+        const parts = [];
+        if (ap.applied && ap.applied.length) parts.push('已即时生效：' + ap.applied.join(', '));
+        if (ap.restarted && ap.restarted.length) parts.push('已重启编码管线：' + ap.restarted.join(', '));
+        if (ap.need_restart && ap.need_restart.length) {
+          parts.push('需重启进程：' + ap.need_restart.join(', '));
+          kind = 'warn';
+        }
+        msg = parts.length ? '已保存。' + parts.join('；') : '已保存，无配置变化。';
+      }
+      toast(msg, kind);
     } else {
-      msg.className = 'msg err';
-      msg.textContent = '保存失败: ' + (j.msg || r.status);
+      toast('保存失败：' + (j.msg || r.status), 'err');
     }
   } catch (e) {
-    msg.className = 'msg err';
-    msg.textContent = '保存失败: ' + e;
+    toast('保存失败：' + e, 'err');
   } finally {
     btn.disabled = false;
+    refreshDirty();
   }
 }
 
+function revertChanges() {
+  state.config = JSON.parse(state.baseline);
+  state.eventsError = '';
+  selectSection(state.currentId);
+  toast('已放弃未保存的更改', 'ok');
+}
+
+async function reloadConfig() {
+  try {
+    const r = await fetch('/api/config');
+    state.config = await r.json();
+    if (!state.config || typeof state.config !== 'object') state.config = {};
+    state.baseline = JSON.stringify(state.config);
+    state.eventsError = '';
+    selectSection(state.currentId);
+    toast('已从设备重新加载配置', 'ok');
+  } catch (e) {
+    toast('重新加载失败：' + e, 'err');
+  }
+}
+
+/* ---- 状态轮询 ---- */
 async function pollStatus() {
   try {
     const j = await fetch('/api/status').then((r) => r.json());
-    const s = j.uptime_s || 0;
-    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-    document.getElementById('statusInfo').textContent = `运行 ${h}h${m}m`;
+    state.uptime = j.uptime_s || 0;
+    document.getElementById('statusInfo').textContent = '运行 ' + fmtUptime(state.uptime);
+    if (state.currentId === 'system' && state.cap) {
+      renderSection();
+    }
   } catch (e) { /* ignore */ }
 }
 
+/* ---- 启动 ---- */
 async function boot() {
   try {
-    CAP = await fetch('/api/capabilities').then((r) => r.json());
-  } catch (e) { CAP = {}; }
+    state.cap = await fetch('/api/capabilities').then((r) => r.json());
+  } catch (e) {
+    state.cap = {};
+  }
   try {
-    CONFIG = await fetch('/api/config').then((r) => r.json());
-  } catch (e) { CONFIG = {}; }
+    state.config = await fetch('/api/config').then((r) => r.json());
+  } catch (e) {
+    state.config = {};
+  }
+  if (!state.config || typeof state.config !== 'object') state.config = {};
+  state.baseline = JSON.stringify(state.config);
+
   renderDevInfo();
   document.getElementById('saveBtn').onclick = save;
-  const first = SECTIONS.find((s) => !(s.gate && !s.gate(CAP))) || SECTIONS[0];
-  selectSection(first.id);
+  document.getElementById('revertBtn').onclick = revertChanges;
+  document.getElementById('reloadBtn').onclick = reloadConfig;
+  selectSection(PREVIEW.id);
   pollStatus();
   setInterval(pollStatus, 5000);
 }

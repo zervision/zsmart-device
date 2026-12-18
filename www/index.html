@@ -13,17 +13,26 @@
     <div class="stat" id="statusInfo"></div>
   </header>
   <div class="layout">
-    <nav class="sidenav" id="nav"></nav>
-    <main class="content">
-      <h2 id="sectionTitle"></h2>
-      <div id="form" class="form"></div>
-      <div class="actions">
-        <button id="saveBtn" class="primary">保存</button>
-        <span id="saveMsg" class="msg"></span>
+    <nav class="sidenav" id="nav" aria-label="主导航"></nav>
+    <div class="main-col">
+      <main class="content" id="content">
+        <div class="page-head">
+          <div class="crumb" id="crumb"></div>
+          <h2 id="sectionTitle"></h2>
+        </div>
+        <div id="body" class="page-body"></div>
+      </main>
+      <div class="savebar" id="savebar" hidden>
+        <div class="save-state" id="saveState">已与设备同步</div>
+        <div class="save-actions">
+          <button class="ghost" id="revertBtn" type="button">放弃更改</button>
+          <button class="ghost" id="reloadBtn" type="button">重新加载</button>
+          <button class="primary" id="saveBtn" type="button">保存</button>
+        </div>
       </div>
-      <p class="hint">提示：结构性配置（传感器/编码/流）保存后需重启进程生效。</p>
-    </main>
+    </div>
   </div>
-  <script src="/app.js"></script>
+  <div class="toast-wrap" id="toastWrap"></div>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>
