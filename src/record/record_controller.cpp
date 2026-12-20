@@ -128,6 +128,14 @@ bool RecordController::request(const std::string& path, std::string& body) const
             break;
         }
         resp.append(buf, static_cast<size_t>(n));
+        const auto head_end = resp.find("\r\n\r\n");
+        if (head_end == std::string::npos) {
+            continue;
+        }
+        const std::string body_now = resp.substr(head_end + 4);
+        if (body_now.find('}') != std::string::npos) {
+            break; /* JSON 响应已完整，避免 keep-alive 下等超时 */
+        }
     }
     ::close(fd);
 
@@ -238,6 +246,8 @@ std::string write_effective_zms_ini(const std::string& src_ini,
         const int gb = (cfg.max_bytes_mb + 1023) / 1024;
         overrides.emplace_back("capacity_gb", std::to_string(gb > 0 ? gb : 1));
     }
+    /* 设备与存储同进程：录制器直接挂本地直播源，不走 pull 代理。 */
+    overrides.emplace_back("source", "inproc");
 
     std::vector<std::string> out;
     std::string section;
