@@ -5,6 +5,7 @@
 
 #include <zms/server.h>
 #include <zms/core/module.h>
+#include <zms/core/event.h>
 #include <zms/ops/config/config.h>
 #include <zms/publish/ingest/common/stream_ingest.h>
 #include <zms/session/webrtc/webrtc_port.h>
@@ -130,6 +131,9 @@ zms_live_ingest* MediaFusionEngine::ensure_ingest(const std::string& app,
         std::lock_guard<std::mutex> lock(mutex_);
         ingests_[key] = in;
     }
+    /* 编程式接入不会经过 RTMP/RTSP/PS 推流会话，没人替它置 publishing：
+     * 这里补发推流注册事件，录制挂接/在线状态都以该标志为准。 */
+    zms_media_event_publish(zms_live_ingest_source(in), ZMS_ORIGIN_RTMP_PUSH);
     zn_info("[zms] ingest ready app=%s stream=%s", app.c_str(), stream.c_str());
     return in;
 }
@@ -361,6 +365,8 @@ void MediaFusionEngine::shutdown()
         std::lock_guard<std::mutex> lock(mutex_);
         for (auto& kv : ingests_) {
             if (kv.second) {
+                zms_media_event_publish_fini(zms_live_ingest_source(kv.second),
+                                             ZMS_ORIGIN_RTMP_PUSH);
                 zms_live_ingest_destroy(kv.second);
             }
         }
