@@ -234,6 +234,7 @@ export function createPlayer(container, config, opts = {}) {
         if (current) {
           current.whepUrl = p.whepUrl || '';
           current.token = p.token || current.token;
+          current.ticket = p.ticket || current.ticket;
           current.state = p.state || '';
           current.p2p = !!p.p2p;
           updateMeta();
@@ -334,7 +335,7 @@ export function createPlayer(container, config, opts = {}) {
     closeWhep();
     p2pFailed = false;
     whepRetries = 0;
-    current = { app: s.app, stream: s.stream, state: s.state || '', p2p: !!s.p2p, whepUrl: '', token: sigToken };
+    current = { app: s.app, stream: s.stream, state: s.state || '', p2p: !!s.p2p, whepUrl: '', token: sigToken, ticket: '' };
     subscribedKey = key;
     setStatus('订阅 ' + key + '…', 'connecting');
     log('订阅流 ' + key);
@@ -574,7 +575,7 @@ export function createPlayer(container, config, opts = {}) {
         u.host = location.host;
         u.protocol = location.protocol === 'https:' ? 'https:' : 'http:';
       }
-      if (current && current.token && !u.searchParams.has('token')) {
+      if (current && !current.ticket && current.token && !u.searchParams.has('token')) {
         u.searchParams.set('token', current.token);
       }
       return u.toString();
@@ -596,7 +597,11 @@ export function createPlayer(container, config, opts = {}) {
     if (whepResource) {
       const res = whepResource;
       whepResource = '';
-      fetch(res, { method: 'DELETE', mode: 'cors' }).catch(() => {});
+      const opts = { method: 'DELETE', mode: 'cors' };
+      if (current && current.ticket) {
+        opts.headers = { Authorization: 'Bearer ' + current.ticket };
+      }
+      fetch(res, opts).catch(() => {});
     }
     if (!p2pPc) showVideo(false);
   }
@@ -638,10 +643,14 @@ export function createPlayer(container, config, opts = {}) {
       await waitIceComplete(pc, 2000);
       if (whepPc !== pc) return;
       log('WHEP POST ' + target);
+      const postHeaders = { 'Content-Type': 'application/sdp', Accept: 'application/sdp' };
+      if (current && current.ticket) {
+        postHeaders.Authorization = 'Bearer ' + current.ticket;
+      }
       const res = await fetch(target, {
         method: 'POST',
         mode: 'cors',
-        headers: { 'Content-Type': 'application/sdp', Accept: 'application/sdp' },
+        headers: postHeaders,
         body: pc.localDescription.sdp,
       });
       const text = await res.text();
@@ -650,7 +659,7 @@ export function createPlayer(container, config, opts = {}) {
       const loc = res.headers.get('Location');
       if (loc) {
         try { whepResource = new URL(loc, target).toString(); } catch (e) { whepResource = loc; }
-        if (current && current.token && whepResource.indexOf('token=') < 0) {
+        if (current && !current.ticket && current.token && whepResource.indexOf('token=') < 0) {
           whepResource += (whepResource.indexOf('?') >= 0 ? '&' : '?') +
             'token=' + encodeURIComponent(current.token);
         }
