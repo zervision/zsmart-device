@@ -218,6 +218,11 @@ add_executable(zsmart-device
     src/media/media_frame.cpp
     src/media/media_source.cpp
     src/config/runtime_config.cpp
+    src/config/config_json.cpp
+    src/config/config_parse.cpp
+    src/config/config_normalize.cpp
+    src/config/config_validate.cpp
+    src/config/config_legacy.cpp
     src/config/config_apply.cpp
     src/transport/media_fusion_engine.cpp
     src/transport/media_fusion_feeder_plugin.cpp

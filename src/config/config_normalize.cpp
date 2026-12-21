@@ -1,0 +1,434 @@
+/**
+ * @file config_normalize.cpp
+ * @brief 归一化（device_id / video_codec / audio_codec 单一真源）与未知键/占位值告警。
+ */
+#include "config/config_internal.h"
+
+#include <cstring>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace ipc_mini::config {
+namespace detail {
+
+/* ── 顶层归一化：device_id / video_codec / audio_codec 单一真源 ──────────── */
+
+/** 仅当成员不存在时创建对象并返回；已存在但不是对象则返回 nullptr（留给解析报错）。 */
+Json::Value* find_or_create_object(Json::Value& parent, const char* key)
+{
+    if (!parent.isObject()) {
+        return nullptr;
+    }
+    if (!parent.isMember(key)) {
+        parent[key] = Json::Value(Json::objectValue);
+        return &parent[key];
+    }
+    if (parent[key].isObject()) {
+        return &parent[key];
+    }
+    return nullptr;
+}
+
+bool has_flat_encoder_keys(const Json::Value& stream)
+{
+    for (const char* k : {"mode", "width", "height", "fps", "bitrate_kbps", "svc"}) {
+        if (stream.isMember(k)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** 读取码流显式配置的 encoder.mode（嵌套 encoder.mode 或扁平 mode）。 */
+std::string stream_mode_of(const Json::Value& stream, bool& present)
+{
+    present = false;
+    if (!stream.isObject()) {
+        return std::string();
+    }
+    const Json::Value* enc = &stream;
+    if (stream.isMember("encoder")) {
+        if (!stream["encoder"].isObject()) {
+            return std::string();
+        }
+        enc = &stream["encoder"];
+    }
+    if (enc->isMember("mode") && (*enc)["mode"].isString()) {
+        const std::string mode = (*enc)["mode"].asString();
+        if (!mode.empty()) {
+            present = true;
+            return mode;
+        }
+    }
+    return std::string();
+}
+
+void set_stream_mode(Json::Value& stream, const std::string& mode)
+{
+    if (stream.isMember("encoder") && stream["encoder"].isObject()) {
+        stream["encoder"]["mode"] = mode;
+    } else if (has_flat_encoder_keys(stream)) {
+        stream["mode"] = mode;
+    } else {
+        stream["encoder"]["mode"] = mode;
+    }
+}
+
+std::string codec_family_of_mode(const std::string& mode)
+{
+    if (mode.rfind("H265_", 0) == 0) {
+        return "h265";
+    }
+    if (mode.rfind("H264_", 0) == 0) {
+        return "h264";
+    }
+    return std::string();
+}
+
+bool canonical_audio_codec(const std::string& raw, std::string& out)
+{
+    const std::string v = lower_ascii(raw);
+    if (v == "aac") {
+        out = "AAC";
+        return true;
+    }
+    if (v == "g711u") {
+        out = "G711U";
+        return true;
+    }
+    return false;
+}
+
+/**
+ * 归一化：
+ *   - 顶层 device_id 填充 signaling.device_id / webrtc.room（未显式指定时）
+ *   - 视频编码以更具体的 streams.main.encoder.mode 为准，缺省取顶层 video_codec；
+ *     各码流 encoder.mode 缺省时按 video_codec 填充；signaling.video_codec 跟随设备编码
+ *   - 音频编码以 audio.codec 为准，缺省取顶层 audio_codec；signaling.audio_codec 缺省时派生
+ * 冲突只告警不报错（以更具体的编码器字段为准），保证管理台改单字段也能保存生效。
+ */
+bool normalize_config(Json::Value& root, std::vector<std::string>& warnings,
+                      std::string& error)
+{
+    /* device_id → signaling.device_id / webrtc.room */
+    if (root.isMember("device_id")) {
+        if (!root["device_id"].isString() ||
+            root["device_id"].asString().empty()) {
+            error = "device_id must be a non-empty string";
+            return false;
+        }
+        const std::string id = root["device_id"].asString();
+        if (Json::Value* sig = find_or_create_object(root, "signaling");
+            sig && !sig->isMember("device_id")) {
+            (*sig)["device_id"] = id;
+        }
+        if (Json::Value* wr = find_or_create_object(root, "webrtc");
+            wr && !wr->isMember("room")) {
+            (*wr)["room"] = id;
+        }
+    }
+
+    /* push.stream_id 未显式指定时由 push.stream 名推导（main=0 sub=1 ai=2） */
+    if (root.isMember("push") && root["push"].isObject()) {
+        Json::Value& push = root["push"];
+        if (!push.isMember("stream_id")) {
+            std::string stream = "main";
+            if (push.isMember("stream") && push["stream"].isString()) {
+                stream = push["stream"].asString();
+            }
+            const int sid = stream_id_from_name(stream);
+            push["stream_id"] = sid >= 0 ? sid : 0;
+        }
+    }
+
+    /* 视频编码 */
+    bool main_mode_present = false;
+    std::string main_mode;
+    Json::Value* streams =
+        root.isMember("streams") && root["streams"].isObject() ? &root["streams"]
+                                                               : nullptr;
+    if (streams && streams->isMember("main")) {
+        main_mode = stream_mode_of((*streams)["main"], main_mode_present);
+        if (main_mode_present && main_mode == "inherit") {
+            main_mode_present = false;
+        }
+    }
+    const std::string main_family =
+        main_mode_present ? codec_family_of_mode(main_mode) : std::string();
+
+    bool top_video_present = false;
+    std::string top_video;
+    if (root.isMember("video_codec")) {
+        if (!root["video_codec"].isString()) {
+            error = "video_codec must be \"h264\" or \"h265\"";
+            return false;
+        }
+        top_video = lower_ascii(root["video_codec"].asString());
+        if (top_video != "h264" && top_video != "h265") {
+            error = "video_codec must be \"h264\" or \"h265\"";
+            return false;
+        }
+        top_video_present = true;
+    }
+
+    std::string video = main_family;
+    if (video.empty()) {
+        video = top_video_present ? top_video : "h264";
+    }
+    if (!main_family.empty() && top_video_present && top_video != main_family) {
+        warnings.push_back("video_codec=\"" + top_video +
+                           "\" 与 streams.main.encoder.mode=\"" + main_mode +
+                           "\" 不一致，以 encoder.mode 为准");
+    }
+    root["video_codec"] = video;
+
+    const std::string default_mode = (video == "h265") ? "H265_CBR" : "H264_CBR";
+    if (streams) {
+        for (const char* name : {"main", "sub"}) {
+            if (!streams->isMember(name) || !(*streams)[name].isObject()) {
+                continue;
+            }
+            Json::Value& st = (*streams)[name];
+            bool present = false;
+            const std::string mode = stream_mode_of(st, present);
+            if (present && mode != "inherit") {
+                if (std::strcmp(name, "sub") == 0) {
+                    const std::string fam = codec_family_of_mode(mode);
+                    if (!fam.empty() && fam != video) {
+                        warnings.push_back(
+                            "streams.sub.encoder.mode=\"" + mode +
+                            "\" 与主码流编码 \"" + video + "\" 不一致");
+                    }
+                }
+                continue;
+            }
+            set_stream_mode(st, default_mode);
+        }
+    }
+    if (Json::Value* sig = find_or_create_object(root, "signaling")) {
+        if (!sig->isMember("video_codec")) {
+            (*sig)["video_codec"] = video;
+        } else if (!(*sig)["video_codec"].isString()) {
+            error = "signaling.video_codec must be a string";
+            return false;
+        } else {
+            const std::string sv = lower_ascii((*sig)["video_codec"].asString());
+            if (sv != video) {
+                warnings.push_back("signaling.video_codec=\"" + sv +
+                                   "\" 与设备编码 \"" + video +
+                                   "\" 不一致，已按设备编码覆盖");
+                (*sig)["video_codec"] = video;
+            }
+        }
+    }
+
+    /* 音频编码 */
+    Json::Value* audio_obj = nullptr;
+    bool audio_present = false;
+    std::string audio_codec_value;
+    if (root.isMember("audio")) {
+        if (!root["audio"].isObject()) {
+            error = "audio must be an object";
+            return false;
+        }
+        audio_obj = &root["audio"];
+        if (audio_obj->isMember("codec")) {
+            if (!(*audio_obj)["codec"].isString() ||
+                !canonical_audio_codec((*audio_obj)["codec"].asString(),
+                                       audio_codec_value)) {
+                error = "audio.codec must be AAC or G711U";
+                return false;
+            }
+            audio_present = true;
+        }
+    }
+    bool top_audio_present = false;
+    std::string top_audio;
+    if (root.isMember("audio_codec")) {
+        if (!root["audio_codec"].isString() ||
+            !canonical_audio_codec(root["audio_codec"].asString(), top_audio)) {
+            error = "audio_codec must be \"aac\" or \"g711u\"";
+            return false;
+        }
+        top_audio_present = true;
+    }
+    if (audio_present && top_audio_present && audio_codec_value != top_audio) {
+        warnings.push_back("audio_codec=\"" + lower_ascii(top_audio) +
+                           "\" 与 audio.codec=\"" + audio_codec_value +
+                           "\" 不一致，以 audio.codec 为准");
+    }
+    const std::string audio_codec = audio_present
+        ? audio_codec_value
+        : (top_audio_present ? top_audio : "G711U");
+    if (audio_obj) {
+        (*audio_obj)["codec"] = audio_codec;
+    }
+    root["audio_codec"] = lower_ascii(audio_codec);
+    if (Json::Value* sig = find_or_create_object(root, "signaling")) {
+        if (!sig->isMember("audio_codec")) {
+            (*sig)["audio_codec"] = lower_ascii(audio_codec);
+        } else if ((*sig)["audio_codec"].isString()) {
+            const std::string sa = lower_ascii((*sig)["audio_codec"].asString());
+            const std::string derived = lower_ascii(audio_codec);
+            if (sa != derived && sa != "opus") {
+                warnings.push_back("signaling.audio_codec=\"" + sa +
+                                   "\" 与设备音频编码 \"" + derived + "\" 不一致");
+            }
+        } else {
+            error = "signaling.audio_codec must be a string";
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ── 未知键 / 占位值告警 ───────────────────────────────────────────────── */
+
+const std::set<std::string>& allowed_top_keys()
+{
+    static const std::set<std::string> keys = {
+        "profile", "device_id", "video_codec", "audio_codec",
+        "sensor", "audio", "streams", "record", "webrtc",
+        "signaling", "push", "web", "events",
+    };
+    return keys;
+}
+
+const std::set<std::string>* allowed_children(const std::string& path)
+{
+    static const std::set<std::string> sensor = {
+        "name", "lane_mode", "width", "height", "fps", "wdr",
+    };
+    static const std::set<std::string> audio = {
+        "enable", "microphone", "codec",
+    };
+    static const std::set<std::string> streams = {"main", "sub", "ai"};
+    static const std::set<std::string> encoded_stream = {
+        "enable", "start", "encoder", "osd",
+        /* 旧版扁平写法（无 encoder 子对象） */
+        "mode", "width", "height", "fps", "bitrate_kbps", "svc",
+    };
+    static const std::set<std::string> encoder = {
+        "mode", "width", "height", "fps", "bitrate_kbps", "svc",
+    };
+    static const std::set<std::string> osd = {
+        "enable", "x", "y", "font_size",
+    };
+    static const std::set<std::string> ai = {
+        "enable", "start", "engine", "model", "acl",
+        "width", "height", "fps", "idle_stop_sec",
+    };
+    static const std::set<std::string> record = {
+        "enable", "stream", "format", "audio", "segment_sec", "retain_sec",
+        "max_bytes_mb", "directory", "upload_url", "upload_token",
+        "file", "dir", /* 旧版别名 */
+    };
+    static const std::set<std::string> webrtc = {
+        "enable", "signaling_url", "signaling_token", "room", "preview",
+        "send_detections", "detections_enable", "disable_twcc",
+        "rolling_buffer_sec", "expected_bitrate_kbps", "max_viewers",
+        "ice_servers", "preview_stream_id",
+    };
+    static const std::set<std::string> ice_server = {
+        "urls", "username", "credential",
+    };
+    static const std::set<std::string> signaling = {
+        "enable", "url", "token", "device_id", "app", "streams",
+        "video_codec", "audio_codec", "caps_json", "ai_detect",
+        "heartbeat_sec", "tls_verify", "ca_file", "engine",
+    };
+    static const std::set<std::string> signaling_engine = {
+        "url", "secret", "app", "stream", "rtp_port", "pt",
+    };
+    static const std::set<std::string> push = {
+        "host", "port", "app", "stream", "stream_id", "ssrc",
+        "detect_host", "detect_port",
+    };
+    static const std::set<std::string> web = {
+        "enable", "port", "www", "user", "password",
+    };
+    static const std::set<std::string> event_item = {
+        "name", "type", "polygon", "min_dwell_ms",
+        "line_a", "line_b", "direction", "classes",
+    };
+    static const std::set<std::string> empty = {};
+
+    if (path.empty()) {
+        return &allowed_top_keys();
+    }
+    if (path == "sensor") return &sensor;
+    if (path == "audio") return &audio;
+    if (path == "streams") return &streams;
+    if (path == "streams.main" || path == "streams.sub") return &encoded_stream;
+    if (path == "streams.main.encoder" || path == "streams.sub.encoder") return &encoder;
+    if (path == "streams.main.osd" || path == "streams.sub.osd") return &osd;
+    if (path == "streams.ai") return &ai;
+    if (path == "record") return &record;
+    if (path == "webrtc") return &webrtc;
+    if (path == "webrtc.ice_servers[]") return &ice_server;
+    if (path == "signaling") return &signaling;
+    if (path == "signaling.engine") return &signaling_engine;
+    if (path == "push") return &push;
+    if (path == "web") return &web;
+    if (path == "events") return &event_item;
+    if (path == "events[]") return &event_item;
+    return &empty;
+}
+
+void collect_unknown_keys(const Json::Value& node, const std::string& path,
+                          const std::map<std::string, std::string>& sources,
+                          std::vector<std::string>& warnings)
+{
+    if (node.isObject()) {
+        const std::set<std::string>* allowed = allowed_children(path);
+        for (auto it = node.begin(); it != node.end(); ++it) {
+            const std::string name = it.memberName();
+            if (!name.empty() && name[0] == '_') {
+                continue; /* _comment 等说明键 */
+            }
+            const std::string child = path.empty() ? name : path + "." + name;
+            if (allowed && allowed->find(name) == allowed->end()) {
+                std::string layer;
+                const auto s = sources.find(child);
+                if (s != sources.end()) {
+                    layer = s->second;
+                }
+                warnings.push_back("未知键 \"" + child + "\"" +
+                                   (layer.empty() ? "" : "（来自 " + layer + "）") +
+                                   "，已忽略");
+                continue;
+            }
+            collect_unknown_keys(*it, child, sources, warnings);
+        }
+    } else if (node.isArray() && (path == "events" || path == "webrtc.ice_servers")) {
+        for (const auto& item : node) {
+            collect_unknown_keys(item, path + "[]", sources, warnings);
+        }
+    }
+}
+
+void collect_placeholder_warnings(const Json::Value& node, const std::string& path,
+                                  std::vector<std::string>& warnings)
+{
+    if (node.isObject()) {
+        for (auto it = node.begin(); it != node.end(); ++it) {
+            const std::string name = it.memberName();
+            if (!name.empty() && name[0] == '_') {
+                continue;
+            }
+            const std::string child = path.empty() ? name : path + "." + name;
+            collect_placeholder_warnings(*it, child, warnings);
+        }
+    } else if (node.isArray()) {
+        for (const auto& item : node) {
+            collect_placeholder_warnings(item, path + "[]", warnings);
+        }
+    } else if (node.isString() &&
+               node.asString().find("CHANGE_ME") != std::string::npos) {
+        warnings.push_back("\"" + path + "\" 仍为占位值 CHANGE_ME，部署前请替换");
+    }
+}
+
+} // namespace detail
+} // namespace ipc_mini::config

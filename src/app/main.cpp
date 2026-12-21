@@ -29,7 +29,6 @@
 #include <dlfcn.h>
 #include <json/json.h>
 
-#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <condition_variable>
@@ -37,6 +36,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -244,7 +244,43 @@ void log_bundle_info(const std::string& install_root)
     zn_info("[zsmart] bundle: %s", line.c_str());
 }
 
-/** 配置热应用：重新加载分层配置 → 设备管线/规则引擎应用 → 汇总分类结果。 */
+
+/** 内嵌 Web 管理台：配置 API（保存后走 config_applier 热应用）+ 静态页 HTTP 服务。 */
+struct WebAdmin {
+    std::unique_ptr<zsmart::web::ConfigApi> api;
+    std::unique_ptr<zsmart::web::HttpServer> server;
+};
+
+WebAdmin start_web_admin(const std::string& config_dir,
+                         const ipc_mini::config::WebConfig& wcfg,
+                         const std::string& effective_json,
+                         ipc_mini::config::ConfigApplyHooks apply_hooks)
+{
+    WebAdmin admin;
+    if (!wcfg.enable) {
+        return admin;
+    }
+    /* 写回只落 runtime_overrides.json，不动 config.json / profiles / advanced 模板。 */
+    auto applier = std::make_shared<ipc_mini::config::ConfigApplier>(
+        config_dir, dirname_of(config_dir), effective_json, std::move(apply_hooks));
+    admin.api = std::make_unique<zsmart::web::ConfigApi>(
+        config_dir + "/runtime_overrides.json", effective_json, wcfg.user,
+        wcfg.password, [applier] { return applier->apply(); });
+    zsmart::web::HttpServer::Options wopts;
+    wopts.host = "0.0.0.0";
+    wopts.port = wcfg.port;
+    wopts.www_root = wcfg.www;
+    zsmart::web::ConfigApi* api = admin.api.get();
+    admin.server = std::make_unique<zsmart::web::HttpServer>(
+        wopts, [api](const zsmart::web::HttpRequest& req, zsmart::web::HttpResponse& resp) {
+            return api->handle(req, resp);
+        });
+    if (!admin.server->start()) {
+        std::fprintf(stderr, "[zsmart] web server start failed port=%d\n", wcfg.port);
+    }
+    return admin;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -421,8 +457,6 @@ int main(int argc, char** argv)
     }
 
     /* 内嵌 Web 管理台（HTTP + 配置 API + 静态 SPA）。 */
-    std::unique_ptr<web::ConfigApi> web_api;
-    std::unique_ptr<web::HttpServer> web_server;
     const config::WebConfig wcfg = runtime_config.web;
     config::ConfigApplyHooks apply_hooks;
     if (auto* dev = app.device()) {
@@ -458,28 +492,8 @@ int main(int argc, char** argv)
             return bridge && bridge->pushing();
         };
     }
-    config::ConfigApplier config_applier(config_dir, install_root,
-                                         diag.effective_json, apply_hooks);
-    if (wcfg.enable) {
-        /* 写回只落 runtime_overrides.json，不动 config.json / profiles / advanced 模板。 */
-        web_api = std::make_unique<web::ConfigApi>(
-            config_dir + "/runtime_overrides.json", diag.effective_json,
-            wcfg.user, wcfg.password,
-            [&config_applier] { return config_applier.apply(); });
-        web::HttpServer::Options wopts;
-        wopts.host = "0.0.0.0";
-        wopts.port = wcfg.port;
-        wopts.www_root = wcfg.www;
-        web::ConfigApi* api = web_api.get();
-        web_server = std::make_unique<web::HttpServer>(
-            wopts, [api](const web::HttpRequest& req, web::HttpResponse& resp) {
-                return api->handle(req, resp);
-            });
-        if (!web_server->start()) {
-            std::fprintf(stderr, "[zsmart] web server start failed port=%d\n",
-                         wcfg.port);
-        }
-    }
+    WebAdmin web_admin =
+        start_web_admin(config_dir, wcfg, diag.effective_json, std::move(apply_hooks));
 
     {
         std::unique_lock<std::mutex> lock(g_shutdown_mutex);
@@ -498,8 +512,8 @@ int main(int argc, char** argv)
     }).detach();
 
     app.stop_network();
-    if (web_server) {
-        web_server->stop();
+    if (web_admin.server) {
+        web_admin.server->stop();
     }
     std::printf("[zsmart] stopped cleanly\n");
     return 0;

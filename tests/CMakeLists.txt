@@ -22,11 +22,19 @@ if (NOT TARGET jsoncpp)
     target_compile_options(jsoncpp PRIVATE -w)
 endif ()
 
-add_executable(test_runtime_config
-    test_runtime_config.cpp
+set(ZDEVICE_CONFIG_SOURCES
     "${ZDEVICE_ROOT}/src/config/runtime_config.cpp"
+    "${ZDEVICE_ROOT}/src/config/config_json.cpp"
+    "${ZDEVICE_ROOT}/src/config/config_parse.cpp"
+    "${ZDEVICE_ROOT}/src/config/config_normalize.cpp"
+    "${ZDEVICE_ROOT}/src/config/config_validate.cpp"
+    "${ZDEVICE_ROOT}/src/config/config_legacy.cpp"
     "${ZDEVICE_ROOT}/src/config/config_apply.cpp"
     "${ZDEVICE_ROOT}/src/event/rules.cpp")
+
+add_executable(test_runtime_config
+    test_runtime_config.cpp
+    ${ZDEVICE_CONFIG_SOURCES})
 target_include_directories(test_runtime_config PRIVATE
     "${ZDEVICE_ROOT}/include"
     "${ZDEVICE_ROOT}/3rdpart/jsoncpp")
@@ -35,9 +43,7 @@ target_compile_options(test_runtime_config PRIVATE -Wall -Wextra -Wno-unused-par
 
 add_executable(test_config_apply
     test_config_apply.cpp
-    "${ZDEVICE_ROOT}/src/config/runtime_config.cpp"
-    "${ZDEVICE_ROOT}/src/config/config_apply.cpp"
-    "${ZDEVICE_ROOT}/src/event/rules.cpp")
+    ${ZDEVICE_CONFIG_SOURCES})
 target_include_directories(test_config_apply PRIVATE
     "${ZDEVICE_ROOT}/include"
     "${ZDEVICE_ROOT}/3rdpart/jsoncpp")
