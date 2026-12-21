@@ -543,6 +543,15 @@ namespace hisilicon{namespace dev{
             m_created = false;
             return false;
         }
+        if(!apply_vui())
+        {
+            DEV_WRITE_LOG_WARN("venc[%d] apply vui failed, keep default color info",m_venc_chn);
+        }
+        return true;
+    }
+
+    bool venc::apply_vui()
+    {
         return true;
     }
 
@@ -757,6 +766,36 @@ namespace hisilicon{namespace dev{
         }
     }
 
+    bool venc_h264::apply_vui()
+    {
+        ot_venc_h264_vui vui;
+        memset(&vui,0,sizeof(vui));
+        td_s32 ret = ss_mpi_venc_get_h264_vui(m_venc_chn,&vui);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_WARN("ss_mpi_venc_get_h264_vui[%d] failed with %#x, use defaults",m_venc_chn,ret);
+            memset(&vui,0,sizeof(vui));
+        }
+
+        /* ISP CSC 输出 BT.709 全范围（static_csc: color_gamut=BT709, limited_range_en=0），
+         * 在 VUI 里显式声明，避免 WebRTC/浏览器按 limited range 解码导致颜色过艳/发闷。 */
+        vui.vui_video_signal.video_signal_type_present_flag = 1;
+        vui.vui_video_signal.video_format = 5; /* unspecified */
+        vui.vui_video_signal.video_full_range_flag = 1;
+        vui.vui_video_signal.colour_description_present_flag = 1;
+        vui.vui_video_signal.colour_primaries = 1;        /* BT.709 */
+        vui.vui_video_signal.transfer_characteristics = 1; /* BT.709 */
+        vui.vui_video_signal.matrix_coefficients = 1;      /* BT.709 */
+
+        ret = ss_mpi_venc_set_h264_vui(m_venc_chn,&vui);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_venc_set_h264_vui[%d] failed with %#x",m_venc_chn,ret);
+            return false;
+        }
+        return true;
+    }
+
     venc_h264_cbr::venc_h264_cbr(int32_t chn,int32_t stream,int32_t w,int32_t h,int32_t src_fr,int32_t venc_fr,ot_vpss_grp vpss_grp,ot_vpss_chn vpss_chn,int32_t bitrate,int32_t svc_enable,ot_venc_chn src_venc_chn)
         :venc_h264(chn,stream,w,h,src_fr,venc_fr,vpss_grp,vpss_chn,svc_enable,src_venc_chn),m_bitrate(bitrate)
     {
@@ -844,6 +883,36 @@ namespace hisilicon{namespace dev{
         {
             post_stream_to_observer(shared_from_this(),&sh,NULL,0);
         }
+    }
+
+    bool venc_h265::apply_vui()
+    {
+        ot_venc_h265_vui vui;
+        memset(&vui,0,sizeof(vui));
+        td_s32 ret = ss_mpi_venc_get_h265_vui(m_venc_chn,&vui);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_WARN("ss_mpi_venc_get_h265_vui[%d] failed with %#x, use defaults",m_venc_chn,ret);
+            memset(&vui,0,sizeof(vui));
+        }
+
+        /* ISP CSC 输出 BT.709 全范围（static_csc: color_gamut=BT709, limited_range_en=0），
+         * 在 VUI 里显式声明，避免 WebRTC/浏览器按 limited range 解码导致颜色过艳/发闷。 */
+        vui.vui_video_signal.video_signal_type_present_flag = 1;
+        vui.vui_video_signal.video_format = 5; /* unspecified */
+        vui.vui_video_signal.video_full_range_flag = 1;
+        vui.vui_video_signal.colour_description_present_flag = 1;
+        vui.vui_video_signal.colour_primaries = 1;        /* BT.709 */
+        vui.vui_video_signal.transfer_characteristics = 1; /* BT.709 */
+        vui.vui_video_signal.matrix_coefficients = 1;      /* BT.709 */
+
+        ret = ss_mpi_venc_set_h265_vui(m_venc_chn,&vui);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_venc_set_h265_vui[%d] failed with %#x",m_venc_chn,ret);
+            return false;
+        }
+        return true;
     }
 
     venc_h265_cbr::venc_h265_cbr(int32_t chn,int32_t stream,int32_t w,int32_t h,int32_t src_fr,int32_t venc_fr,ot_vpss_grp vpss_grp,ot_vpss_chn vpss_chn,int32_t bitrate,int32_t svc_enable,ot_venc_chn src_venc_chn)

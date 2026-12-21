@@ -56,6 +56,9 @@ namespace hisilicon{namespace dev{
 
         protected:
             static void on_capturing();
+            /** 写入码流色彩信息（VUI）：ISP CSC 输出 BT.709 全范围，需在 VUI 里声明，
+             *  否则 WebRTC/浏览器按 limited range 解码导致颜色过艳/发闷。 */
+            virtual bool apply_vui();
 
         private:
             bool bind_source();
@@ -91,6 +94,9 @@ namespace hisilicon{namespace dev{
             virtual ~venc_h264();
 
             virtual void process_video_stream(ot_venc_stream* pstream);
+
+        protected:
+            virtual bool apply_vui();
     };
 
     class venc_h264_cbr
@@ -123,6 +129,9 @@ namespace hisilicon{namespace dev{
             virtual ~venc_h265();
 
             virtual void process_video_stream(ot_venc_stream* pstream);
+
+        protected:
+            virtual bool apply_vui();
     };
 
     class venc_h265_cbr
