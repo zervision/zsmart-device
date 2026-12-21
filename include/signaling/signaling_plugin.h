@@ -38,6 +38,14 @@ public:
     /** 注册控制指令处理（需在 start 前调用）；返回 true 表示已处理。 */
     void set_control_handler(ControlHandler handler) { control_handler_ = std::move(handler); }
 
+    /** TURN 临时凭证回调（云端 turn.credentials 下发后调用，用于刷新引擎 ICE 配置）。 */
+    using TurnCredentialsHandler = std::function<void(const std::string& user,
+                                                      const std::string& pass)>;
+    void set_turn_credentials_handler(TurnCredentialsHandler handler)
+    {
+        turn_handler_ = std::move(handler);
+    }
+
     bool start(const ipc_mini::core::ProtocolContext& context) override;
     void stop() override;
 
@@ -64,6 +72,7 @@ private:
     ipc_mini::config::SignalingConfig config_;
     std::shared_ptr<zsmart::transport::IMediaPushBridge> bridge_;
     ControlHandler control_handler_;
+    TurnCredentialsHandler turn_handler_;
 
     zsig_client* client_{nullptr};
     ipc_mini::core::ProtocolContext context_{};

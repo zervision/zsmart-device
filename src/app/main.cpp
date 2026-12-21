@@ -420,8 +420,18 @@ int main(int argc, char** argv)
             feed_cfg.app, feed_cfg.stream,
             [feeder](bool active) { feeder->set_active(active); },
             [feeder]() { feeder->request_keyframe(); });
-        app.add_protocol(
-            std::make_unique<signaling::SignalingPlugin>(sig_cfg, bridge));
+        auto sig_plugin =
+            std::make_unique<signaling::SignalingPlugin>(sig_cfg, bridge);
+        /* 云端 turn.credentials 到达后刷新引擎 TURN 凭证（替掉配置里的静态账号）。 */
+        sig_plugin->set_turn_credentials_handler(
+            [](const std::string& user, const std::string& pass) {
+                if (transport::MediaFusionEngine::instance().set_turn_credentials(user, pass)) {
+                    zn_info("[signaling] engine TURN credentials refreshed");
+                } else {
+                    zn_warn("[signaling] engine rejected TURN credentials (no turn server?)");
+                }
+            });
+        app.add_protocol(std::move(sig_plugin));
     }
 
     /* 检测坐标上报：旧通道仅用于未启用信令的场景。 */

@@ -78,17 +78,23 @@ void SignalingPlugin::cb_ai_subscribe(void* user, const char* stream, int enable
 void SignalingPlugin::cb_turn_credentials(void* user, const char* username, const char* password,
                                           const char* realm, int ttl)
 {
-    (void)user;
+    auto* self = static_cast<SignalingPlugin*>(user);
     zn_info("[signaling] turn.credentials user=%s realm=%s ttl=%d", username ? username : "",
             realm ? realm : "", ttl);
-    (void)password;
+    if (self && self->turn_handler_ && username && password) {
+        self->turn_handler_(username, password);
+    }
 }
 
 void SignalingPlugin::cb_connected(void* user, const char* session_id, int heartbeat_sec)
 {
-    (void)user;
+    auto* self = static_cast<SignalingPlugin*>(user);
     zn_info("[signaling] connected session=%s heartbeat=%ds", session_id ? session_id : "",
             heartbeat_sec);
+    /* 连上云端后立刻换短时 TURN 凭证，替掉配置里的静态账号（安全文档 M1-1.3）。 */
+    if (self && self->client_) {
+        (void)zsig_client_request_turn_credentials(self->client_);
+    }
 }
 
 void SignalingPlugin::cb_disconnected(void* user, int code, const char* reason)

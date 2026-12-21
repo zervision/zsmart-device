@@ -59,6 +59,10 @@ public:
     bool whip_start(const std::string& url, const std::string& app,
                     const std::string& stream, const std::string& token);
 
+    /** 运行期刷新 TURN 临时凭证（来自信令 turn.credentials）；未配置 TURN 时返回 false。
+     *  只影响之后创建的 WHIP 会话。 */
+    bool set_turn_credentials(const std::string& user, const std::string& pass);
+
     /** 停止匹配 app/stream 的 WHIP 客户端（异步，发往引擎 poller）。 */
     void whip_stop(const std::string& app, const std::string& stream);
 

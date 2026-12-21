@@ -339,6 +339,11 @@ bool MediaFusionEngine::whip_start(const std::string& url, const std::string& ap
     return true;
 }
 
+bool MediaFusionEngine::set_turn_credentials(const std::string& user, const std::string& pass)
+{
+    return zms_webrtc_set_turn_credentials(user.c_str(), pass.c_str()) == 0;
+}
+
 void MediaFusionEngine::whip_stop(const std::string& app, const std::string& stream)
 {
     const zms_webrtc_port_ops* port = zms_webrtc_port_get();
