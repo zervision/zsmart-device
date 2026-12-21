@@ -6,8 +6,15 @@
 
 #include <zn/util/log.h>
 
+#include <zms/core/stream/hub.h>
+#include <zms/core/gop/queue.h>
+#include <zms/util/buf_pool.h>
+
 #include <chrono>
+#include <cstdio>
 #include <memory>
+#include <string>
+#include <unistd.h>
 
 namespace zsmart::transport {
 namespace {
@@ -23,6 +30,40 @@ const char* codec_name(ipc_mini::media::Codec codec)
     case Codec::G711U: return "G711U";
     default:           return "unknown";
     }
+}
+
+/* 周期性资源快照：内存涨到 OOM 时，单看日志无从下手，把进程 RSS、GOP 队列
+ * 积压、缓冲池缓存档位量一起打出来，便于判断是队列积压还是池缓存堆积。 */
+void log_mem_diag(const std::string& app, const std::string& stream)
+{
+    static const size_t kBucketCap[9] = {512,   2048,   8192,   32768,  65536,
+                                         131072, 524288, 1048576, 2097152};
+    long vsz_pages = 0;
+    long rss_pages = 0;
+    FILE* f = std::fopen("/proc/self/statm", "r");
+    if (f) {
+        if (std::fscanf(f, "%ld %ld", &vsz_pages, &rss_pages) != 2) {
+            vsz_pages = 0;
+            rss_pages = 0;
+        }
+        std::fclose(f);
+    }
+    const long page_kb = static_cast<long>(sysconf(_SC_PAGESIZE) / 1024);
+    zms_media_source* src = zms_media_source_find_api("rtsp", app.c_str(), stream.c_str());
+    const size_t gop_bytes =
+        (src && src->gop_queue) ? zms_gop_queue_bytes(src->gop_queue) : 0u;
+    const int readers = src ? zms_media_source_reader_count(src) : 0;
+    unsigned counts[9] = {0};
+    const int nb = zms_buf_pool_bucket_counts(counts, 9);
+    size_t pool_bytes = 0;
+    for (int i = 0; i < nb && i < 9; ++i) {
+        pool_bytes += static_cast<size_t>(counts[i]) * kBucketCap[i];
+    }
+    zn_info("[zms-mem] rss=%ldK vsz=%ldK gop=%zuK readers=%d pool=%zuK "
+            "bkts=[%u %u %u %u %u %u %u %u %u]",
+            rss_pages * page_kb, vsz_pages * page_kb, gop_bytes / 1024, readers,
+            pool_bytes / 1024, counts[0], counts[1], counts[2], counts[3], counts[4],
+            counts[5], counts[6], counts[7], counts[8]);
 }
 
 } // namespace
@@ -140,6 +181,9 @@ void MediaFusionFeederPlugin::on_video(
                 (unsigned long long)n, codec_name(frame->codec()),
                 frame->keyframe() ? 1 : 0, frame->size(), (long long)frame->pts_ms());
     }
+    if ((n % 1500) == 0) {
+        log_mem_diag(cfg_.app, cfg_.stream);
+    }
     if (!active_.load()) {
         return;
     }
@@ -154,6 +198,9 @@ void MediaFusionFeederPlugin::on_audio(
         zn_info("[zms-feed] audio #%llu codec=%s size=%zu pts=%lld",
                 (unsigned long long)n, codec_name(frame->codec()), frame->size(),
                 (long long)frame->pts_ms());
+    }
+    if ((n % 4500) == 0) {
+        log_mem_diag(cfg_.app, cfg_.stream);
     }
     if (!active_.load()) {
         return;
