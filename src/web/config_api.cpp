@@ -1,4 +1,5 @@
 #include "web/config_api.h"
+#include "web/config_secrets.h"
 
 #include <json/json.h>
 #include <zn/util/log.h>
@@ -220,17 +221,26 @@ bool ConfigApi::handle(const HttpRequest& req, HttpResponse& resp)
         }
         if (req.method == "GET") {
             resp.status = 200;
-            resp.body = read_config();
+            /* 敏感字段（device/viewer token、上传 token、TURN 账号）一律掩码：
+             * 管理页无鉴权时也能读配置，但拿不到真值。 */
+            resp.body = mask_config_secrets(read_config());
             return true;
         }
         if (req.method == "POST" || req.method == "PUT") {
+            std::string restored;
+            std::string rerr;
+            if (!restore_config_secrets(req.body, read_config(), restored, rerr)) {
+                resp.status = 400;
+                resp.body = "{\"code\":-400,\"msg\":\"" + rerr + "\"}";
+                return true;
+            }
             std::string err;
-            if (!write_config(req.body, err)) {
+            if (!write_config(restored, err)) {
                 resp.status = 400;
                 resp.body = "{\"code\":-400,\"msg\":\"" + err + "\"}";
                 return true;
             }
-            zn_info("[web] config saved via API (%zu bytes)", req.body.size());
+            zn_info("[web] config saved via API (%zu bytes)", restored.size());
             std::string apply_json;
             if (apply_handler_) {
                 apply_json = apply_handler_();

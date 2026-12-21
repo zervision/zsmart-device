@@ -53,3 +53,13 @@ target_compile_options(test_config_apply PRIVATE -Wall -Wextra -Wno-unused-param
 enable_testing()
 add_test(NAME runtime_config COMMAND test_runtime_config)
 add_test(NAME config_apply COMMAND test_config_apply)
+
+add_executable(test_config_secrets
+    test_config_secrets.cpp
+    "${ZDEVICE_ROOT}/src/web/config_secrets.cpp")
+target_include_directories(test_config_secrets PRIVATE
+    "${ZDEVICE_ROOT}/include"
+    "${ZDEVICE_ROOT}/3rdpart/jsoncpp")
+target_link_libraries(test_config_secrets PRIVATE jsoncpp)
+target_compile_options(test_config_secrets PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME config_secrets COMMAND test_config_secrets)
