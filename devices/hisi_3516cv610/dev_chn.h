@@ -61,6 +61,15 @@ namespace hisilicon{namespace dev{
             std::shared_ptr<vi> video_input() const;
             ot_venc_chn svc_venc_chn() const;
 
+            /** 启动自检：VI/ISP（含 MIPI/sensor）是否在运行。 */
+            bool vi_running() const;
+            /** 启动自检：主码流编码通道是否在运行。 */
+            bool venc_running() const;
+            /** 启动自检：主码流编码通道的 VUI 是否写入成功。 */
+            bool venc_vui_ok() const;
+            /** 取指定通道实例（未启动返回 nullptr）。 */
+            static std::shared_ptr<chn> get(int32_t chn);
+
             static bool init(int32_t flag,lane_divide_mode_t lane_mode,int32_t max_w,int32_t max_h,int32_t vi_fr,int32_t wdr_mode);
             static void release();
 

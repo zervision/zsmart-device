@@ -27,6 +27,12 @@ namespace hisilicon{namespace dev{
             void pause();
             void stop();
             bool running() const;
+            /** 当前通道 VUI 色彩信息是否已成功写入（prepare 时）。 */
+            bool vui_ok() const;
+            /** 所有存活 venc 通道中 VUI 写入失败的个数。 */
+            static int32_t vui_failed_count();
+            /** 音频采集（AENC）是否已就绪。 */
+            static bool audio_ready();
             ot_venc_chn venc_chn();
             int32_t venc_fd();
             int32_t venc_w();
@@ -79,8 +85,10 @@ namespace hisilicon{namespace dev{
             bool m_created{false};
             bool m_running{false};
             bool m_bound{false};
-            
+            bool m_vui_ok{true};
+
             static std::atomic_bool g_is_capturing;
+            static std::atomic<int32_t> g_vui_failed;
             static std::thread g_capture_thread;
             static std::list<venc_ptr> g_vencs;
             static aenc_ptr g_aenc_ptr;

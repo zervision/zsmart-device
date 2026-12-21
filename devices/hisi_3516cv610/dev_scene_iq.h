@@ -26,6 +26,15 @@ namespace hisilicon{namespace dev{
 class scene_iq
 {
 public:
+    /** 场景 IQ 当前状态（供启动自检汇总）。 */
+    enum class state
+    {
+        not_started = 0, /**< 尚未调用 start / 已 stop */
+        ok,              /**< 参数下发成功，动态调优已启动 */
+        disabled,        /**< 无 IQ 目录/入口文件，按 ISP 默认参数运行 */
+        failed,          /**< 加载或下发失败，见 last_error() */
+    };
+
     /** 设置 IQ 参数目录（通常 <config_dir>/iq/<sensor_name>）；空则禁用 IQ。 */
     static void set_dir(const std::string& dir);
 
@@ -34,6 +43,10 @@ public:
 
     /** 停止 ISP 前调用：停掉 scene_auto 动态调优线程并释放。 */
     static void stop();
+
+    static state status();
+    /** 最近一次失败的错误码（start 返回 TD_SUCCESS 时为 0）。 */
+    static td_s32 last_error();
 };
 
 }}//namespace

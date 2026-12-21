@@ -455,6 +455,30 @@ namespace hisilicon{namespace dev{
             : OT_INVALID_HANDLE;
     }
 
+    bool chn::vi_running() const
+    {
+        return m_vi_ptr && m_vi_ptr->is_started();
+    }
+
+    bool chn::venc_running() const
+    {
+        return m_venc_main_ptr && m_venc_main_ptr->running();
+    }
+
+    bool chn::venc_vui_ok() const
+    {
+        return m_venc_main_ptr && m_venc_main_ptr->vui_ok();
+    }
+
+    std::shared_ptr<chn> chn::get(int32_t chn)
+    {
+        if(chn < 0 || chn >= MAX_CHANNEL)
+        {
+            return nullptr;
+        }
+        return g_chns[chn];
+    }
+
     bool chn::request_i_frame(int32_t chn,int32_t stream)
     {
         if(chn < 0 || chn >= MAX_CHANNEL)

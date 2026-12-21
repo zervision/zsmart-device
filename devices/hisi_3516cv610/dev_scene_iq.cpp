@@ -16,6 +16,14 @@ namespace {
 std::mutex g_iq_mu;
 std::string g_iq_dir;
 bool g_iq_started = false;
+scene_iq::state g_iq_state = scene_iq::state::not_started;
+td_s32 g_iq_error = 0;
+
+void set_failed(td_s32 err)
+{
+    g_iq_state = scene_iq::state::failed;
+    g_iq_error = err;
+}
 
 bool file_exists(const std::string& path)
 {
@@ -40,11 +48,15 @@ bool scene_iq::start(ot_vi_pipe pipe)
     }
     if (g_iq_dir.empty()) {
         DEV_WRITE_LOG_WARN("scene_iq: no iq dir configured, keep default ISP params");
+        g_iq_state = scene_iq::state::disabled;
+        g_iq_error = 0;
         return false;
     }
     const std::string entry = g_iq_dir + "/config_cfgaccess_hd.ini";
     if (!file_exists(entry)) {
         DEV_WRITE_LOG_WARN("scene_iq: %s not found, keep default ISP params", entry.c_str());
+        g_iq_state = scene_iq::state::disabled;
+        g_iq_error = 0;
         return false;
     }
 
@@ -56,6 +68,7 @@ bool scene_iq::start(ot_vi_pipe pipe)
         DEV_WRITE_LOG_ERROR("scene_iq: malloc scene param failed");
         std::free(video_mode);
         std::free(scene_param);
+        set_failed(-1);
         return false;
     }
 
@@ -67,6 +80,7 @@ bool scene_iq::start(ot_vi_pipe pipe)
                             g_iq_dir.c_str(), ret);
         std::free(video_mode);
         std::free(scene_param);
+        set_failed(ret);
         return false;
     }
 
@@ -75,6 +89,7 @@ bool scene_iq::start(ot_vi_pipe pipe)
     if (ret != TD_SUCCESS) {
         DEV_WRITE_LOG_ERROR("scene_iq: ot_scene_init failed with %#x", ret);
         std::free(video_mode);
+        set_failed(ret);
         return false;
     }
 
@@ -84,6 +99,7 @@ bool scene_iq::start(ot_vi_pipe pipe)
     if (ret != TD_SUCCESS) {
         DEV_WRITE_LOG_ERROR("scene_iq: ot_scene_set_scene_mode failed with %#x", ret);
         (void)ot_scene_deinit();
+        set_failed(ret);
         return false;
     }
 
@@ -92,10 +108,13 @@ bool scene_iq::start(ot_vi_pipe pipe)
     if (ret != TD_SUCCESS) {
         DEV_WRITE_LOG_ERROR("scene_iq: ot_scene_pause(resume) failed with %#x", ret);
         (void)ot_scene_deinit();
+        set_failed(ret);
         return false;
     }
 
     g_iq_started = true;
+    g_iq_state = scene_iq::state::ok;
+    g_iq_error = 0;
     DEV_WRITE_LOG_INFO("scene_iq: loaded IQ params from %s", g_iq_dir.c_str());
     return true;
 }
@@ -112,6 +131,20 @@ void scene_iq::stop()
         DEV_WRITE_LOG_ERROR("scene_iq: ot_scene_deinit failed with %#x", ret);
     }
     g_iq_started = false;
+    g_iq_state = scene_iq::state::not_started;
+    g_iq_error = 0;
+}
+
+scene_iq::state scene_iq::status()
+{
+    std::lock_guard<std::mutex> lock(g_iq_mu);
+    return g_iq_state;
+}
+
+td_s32 scene_iq::last_error()
+{
+    std::lock_guard<std::mutex> lock(g_iq_mu);
+    return g_iq_error;
 }
 
 }}//namespace

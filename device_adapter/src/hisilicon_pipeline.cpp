@@ -3,6 +3,7 @@
 #include "ai_stream_publisher.h"
 #include "dev_osd.h"
 #include "dev_scene_iq.h"
+#include "dev_selfcheck.h"
 #include "dev_svp.h"
 #include "dev_svp_yolov8.h"
 #include "font_renderer.h"
@@ -212,6 +213,8 @@ bool HisiliconPipeline::start(const std::shared_ptr<media::MediaSource>& source)
 
     hisilicon::dev::chn::start_capture(true);
     hisilicon::dev::chn::request_i_frame(options_.channel_id, 0);
+    /* 启动自检：一行摘要记录 VI/ISP/编码/VUI/场景 IQ/音频/采集线程状态。 */
+    hisilicon::dev::selfcheck::run(options_.channel_id, options_.audio_enabled);
     {
         std::lock_guard lock(stream_mutex_);
         stream_worker_stop_ = false;

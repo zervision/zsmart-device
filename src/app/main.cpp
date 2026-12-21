@@ -23,6 +23,7 @@
 #include "record/record_controller.h"
 
 #include <zn/util/log.h>
+#include <zms/ops/config/config.h>
 #include <json/json.h>
 
 #include <algorithm>
@@ -32,6 +33,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -139,6 +141,68 @@ void apply_runtime_config(const ipc_mini::config::RuntimeConfig& config,
                           ipc_mini::device_adapter::HisiliconPipelineOptions& device)
 {
     device = ipc_mini::device_adapter::hisilicon_options_from_runtime_config(config);
+}
+
+/**
+ * 管线启动前把 zn 日志提前接入同一日志文件（路径/级别取自 zms ini）。
+ *
+ * VI/ISP/VENC/scene_iq 的启动日志先于引擎创建服务产生，而引擎要到
+ * zms_server_create_from_ini() 才打开日志文件；不提前打开的话启动期设备日志
+ * 只落控制台、不进 NFS 日志文件，排查“启动正常但没画面”时看不到。引擎之后
+ * 会以追加方式再次打开同一路径，不冲突。
+ */
+void init_early_logging(const std::string& zms_ini)
+{
+    zms_config cfg;
+    zms_config_default(&cfg);
+    (void)zms_config_load_ini(&cfg, zms_ini.c_str());
+    zn_log_set_level(static_cast<zn_log_level_t>(cfg.general.log_level));
+    if (cfg.general.log_file[0] == '\0') {
+        return;
+    }
+    if (zn_log_open_file(cfg.general.log_file) != 0) {
+        std::fprintf(stderr, "[zsmart] early log open failed: %s\n",
+                     cfg.general.log_file);
+        return;
+    }
+    if (cfg.general.log_max_mb > 0) {
+        zn_log_set_rotate(static_cast<size_t>(cfg.general.log_max_mb) * 1024u * 1024u,
+                          cfg.general.log_keep_count);
+    }
+}
+
+/**
+ * 读取部署 bundle 清单（<install_root>/manifest.json）并打进日志：
+ * 确认板端实际运行的程序与库来自哪一次构建、哪个提交，排查混装时直接看这一行。
+ * 清单缺失（手工部署）时只打印 version=unknown。
+ */
+void log_bundle_info(const std::string& install_root)
+{
+    const std::string path = install_root + "/manifest.json";
+    std::string version = "unknown";
+    std::string device_rev = "-";
+    std::string media_rev = "-";
+    Json::Value root;
+    Json::Reader reader;
+    std::ifstream in(path);
+    if (in && reader.parse(in, root, false) && root.isObject()) {
+        if (root["version"].isString()) {
+            version = root["version"].asString();
+        }
+        const Json::Value& git = root["git"];
+        if (git.isObject()) {
+            if (git["device"].isString()) {
+                device_rev = git["device"].asString();
+            }
+            if (git["media"].isString()) {
+                media_rev = git["media"].asString();
+            }
+        }
+    }
+    const std::string line = "version=" + version + " device=" + device_rev +
+                             " media=" + media_rev;
+    std::printf("[zsmart] bundle: %s\n", line.c_str());
+    zn_info("[zsmart] bundle: %s", line.c_str());
 }
 
 bool json_value_equal(const Json::Value& a, const Json::Value& b)
@@ -415,6 +479,9 @@ int main(int argc, char** argv)
     feed_cfg.zms_config = eff_zms_ini.empty() ? base_zms_ini : eff_zms_ini;
     std::printf("[zsmart] zms ini: %s\n", feed_cfg.zms_config.c_str());
     feed_cfg.module_dir = install_root + "/modules";
+    /* 先接日志，管线启动（VI/ISP/VENC/scene_iq）的日志才能落进日志文件。 */
+    init_early_logging(feed_cfg.zms_config);
+    log_bundle_info(install_root);
 
     auto feeder_owner = std::make_unique<transport::MediaFusionFeederPlugin>(feed_cfg);
     transport::MediaFusionFeederPlugin* feeder = feeder_owner.get();

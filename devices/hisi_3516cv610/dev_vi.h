@@ -25,6 +25,8 @@ namespace hisilicon{namespace dev{
             int32_t vpss_grp();
             int32_t vpss_chn();
             int32_t vi_chn();
+            /** VI/ISP（含 MIPI 与 sensor）是否已启动。 */
+            bool is_started() const;
 
         protected:
             int32_t m_w;

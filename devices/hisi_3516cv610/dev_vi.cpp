@@ -49,6 +49,11 @@ namespace hisilicon{namespace dev{
         return m_vi_chn;
     }
 
+    bool vi::is_started() const
+    {
+        return m_is_start;
+    }
+
     bool vi::init()
     {
         return true;

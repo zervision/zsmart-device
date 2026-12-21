@@ -6,6 +6,7 @@ set(ZIPCG_DEVICE_CPP_SOURCES
     "${ZIPCG_DEVICE_ROOT}/dev_vi.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_vi_isp.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_scene_iq.cpp"
+    "${ZIPCG_DEVICE_ROOT}/dev_selfcheck.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_vi_sc4336p_liner.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_vi_hy006_3814_0011_liner.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_vi_sc431hai_liner.cpp"

@@ -8,6 +8,7 @@ static const uint32_t H265_MAX_VENC_BUF_SIZE =  (2 * 1024 * 1024);
 namespace hisilicon{namespace dev{
 
     std::atomic_bool venc::g_is_capturing{false};
+    std::atomic<int32_t> venc::g_vui_failed{0};
     aenc_ptr venc::g_aenc_ptr;
     std::thread venc::g_capture_thread;
     std::list<venc_ptr> venc::g_vencs;
@@ -546,6 +547,11 @@ namespace hisilicon{namespace dev{
         if(!apply_vui())
         {
             DEV_WRITE_LOG_WARN("venc[%d] apply vui failed, keep default color info",m_venc_chn);
+            if(m_vui_ok)
+            {
+                m_vui_ok = false;
+                g_vui_failed.fetch_add(1);
+            }
         }
         return true;
     }
@@ -692,12 +698,32 @@ namespace hisilicon{namespace dev{
             ss_mpi_venc_destroy_chn(m_venc_chn);
             m_created = false;
             m_venc_fd = -1;
+            if(!m_vui_ok)
+            {
+                g_vui_failed.fetch_sub(1);
+                m_vui_ok = true;
+            }
         }
     }
 
     bool venc::running() const
     {
         return m_running;
+    }
+
+    bool venc::vui_ok() const
+    {
+        return m_vui_ok;
+    }
+
+    int32_t venc::vui_failed_count()
+    {
+        return g_vui_failed.load();
+    }
+
+    bool venc::audio_ready()
+    {
+        return g_aenc_ptr != nullptr;
     }
 
     venc_h264::venc_h264(int32_t chn,int32_t stream,int32_t w,int32_t h,int32_t src_fr,int32_t venc_fr,ot_vpss_grp vpss_grp,ot_vpss_chn vpss_chn,int32_t svc_enable,ot_venc_chn src_venc_chn)
