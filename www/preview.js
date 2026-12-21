@@ -98,6 +98,19 @@ export function createPlayer(container, config, opts = {}) {
   let whepRetryTimer = null;
 
   const wsUrl = (webrtc.signaling_url || '').trim();
+  /* 云端信令（zcloud）要求 token 鉴权：viewer 角色 token 写 webrtc.signaling_token。
+   * 同一 token 也用于 WHEP 播放（查询参数 ?token=）。旧 C 直连信令不需要 token，
+   * 留空时按原样连接。 */
+  const sigToken = (webrtc.signaling_token || '').trim();
+  function withToken(raw, tok) {
+    try {
+      const u = new URL(raw, location.href);
+      if (tok && !u.searchParams.has('token')) u.searchParams.set('token', tok);
+      return u.toString();
+    } catch (e) {
+      return raw;
+    }
+  }
   const relayOnly = new URLSearchParams(location.search).get('relay') === '1';
 
   function log(msg, kind) {
@@ -158,7 +171,7 @@ export function createPlayer(container, config, opts = {}) {
     setStatus('连接信令中…', 'connecting');
     let sock;
     try {
-      sock = new WebSocket(wsUrl);
+      sock = new WebSocket(withToken(wsUrl, sigToken));
     } catch (e) {
       setStatus('信令地址无效', 'err');
       log('WebSocket 地址无效: ' + e.message, 'err');
@@ -220,7 +233,7 @@ export function createPlayer(container, config, opts = {}) {
       case 'viewer.subscribed':
         if (current) {
           current.whepUrl = p.whepUrl || '';
-          current.token = p.token || '';
+          current.token = p.token || current.token;
           current.state = p.state || '';
           current.p2p = !!p.p2p;
           updateMeta();
@@ -321,7 +334,7 @@ export function createPlayer(container, config, opts = {}) {
     closeWhep();
     p2pFailed = false;
     whepRetries = 0;
-    current = { app: s.app, stream: s.stream, state: s.state || '', p2p: !!s.p2p, whepUrl: '', token: '' };
+    current = { app: s.app, stream: s.stream, state: s.state || '', p2p: !!s.p2p, whepUrl: '', token: sigToken };
     subscribedKey = key;
     setStatus('订阅 ' + key + '…', 'connecting');
     log('订阅流 ' + key);

@@ -173,6 +173,7 @@ export const NAV_GROUPS = [
           fields: [
             { p: 'webrtc.enable', l: '启用', t: 'bool' },
             { p: 'webrtc.signaling_url', l: '信令地址', t: 'text', wide: true, dep: 'webrtc.enable', hint: 'ws:// 或 wss:// 开头的云端信令地址' },
+            { p: 'webrtc.signaling_token', l: '观看令牌', t: 'text', wide: true, dep: 'webrtc.enable', hint: '云端签发的 viewer 角色 token（本地预览页连信令与播放用）' },
             { p: 'webrtc.room', l: '房间', t: 'text', dep: 'webrtc.enable' },
             { p: 'webrtc.preview', l: '预览流', t: 'segment', opts: [['main', '主码流'], ['sub', '子码流'], ['ai', 'AI']], dep: 'webrtc.enable' },
             { p: 'webrtc.send_detections', l: '发送检测坐标', t: 'bool', dep: 'webrtc.enable' },
