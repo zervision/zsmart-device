@@ -260,6 +260,12 @@ WebAdmin start_web_admin(const std::string& config_dir,
     if (!wcfg.enable) {
         return admin;
     }
+    if (wcfg.user.empty()) {
+        /* 安全文档 M1：管理台空账号 = 局域网内任何人可读写配置（敏感字段已掩码，
+         * 但改码流/录像参数仍不设防）。量产前必须配 web.user/password。 */
+        std::fprintf(stderr,
+                     "[zsmart] warn: web.user is empty, LAN admin API has no auth\n");
+    }
     /* 写回只落 runtime_overrides.json，不动 config.json / profiles / advanced 模板。 */
     auto applier = std::make_shared<ipc_mini::config::ConfigApplier>(
         config_dir, dirname_of(config_dir), effective_json, std::move(apply_hooks));
