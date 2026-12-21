@@ -279,3 +279,12 @@ message(STATUS "ZIPCG_DEVICE_ROOT=${ZIPCG_DEVICE_ROOT}")
 message(STATUS "HISI_REL_INC=${HISI_REL_INC}")
 message(STATUS "HISI_REL_LIB=${HISI_REL_LIB}")
 message(STATUS "ZSMART_LIBS_ROOT=${ZSMART_LIBS_ROOT}")
+
+# ---------------------------------------------------------------------------
+# host 单元测试（纯逻辑，不需要海思 SDK；通常直接 cmake -S tests -B build-host-tests）
+# ---------------------------------------------------------------------------
+option(ZSMART_BUILD_TESTS "构建单元测试" OFF)
+if (ZSMART_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif ()
