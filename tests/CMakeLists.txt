@@ -25,6 +25,7 @@ endif ()
 add_executable(test_runtime_config
     test_runtime_config.cpp
     "${ZDEVICE_ROOT}/src/config/runtime_config.cpp"
+    "${ZDEVICE_ROOT}/src/config/config_apply.cpp"
     "${ZDEVICE_ROOT}/src/event/rules.cpp")
 target_include_directories(test_runtime_config PRIVATE
     "${ZDEVICE_ROOT}/include"
@@ -32,5 +33,17 @@ target_include_directories(test_runtime_config PRIVATE
 target_link_libraries(test_runtime_config PRIVATE jsoncpp)
 target_compile_options(test_runtime_config PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
+add_executable(test_config_apply
+    test_config_apply.cpp
+    "${ZDEVICE_ROOT}/src/config/runtime_config.cpp"
+    "${ZDEVICE_ROOT}/src/config/config_apply.cpp"
+    "${ZDEVICE_ROOT}/src/event/rules.cpp")
+target_include_directories(test_config_apply PRIVATE
+    "${ZDEVICE_ROOT}/include"
+    "${ZDEVICE_ROOT}/3rdpart/jsoncpp")
+target_link_libraries(test_config_apply PRIVATE jsoncpp)
+target_compile_options(test_config_apply PRIVATE -Wall -Wextra -Wno-unused-parameter)
+
 enable_testing()
 add_test(NAME runtime_config COMMAND test_runtime_config)
+add_test(NAME config_apply COMMAND test_config_apply)

@@ -11,6 +11,7 @@
 #include "core/application.h"
 #include "core/resource_profile.h"
 #include "config/runtime_config.h"
+#include "config/config_apply.h"
 #include "hisilicon_pipeline.h"
 #include "transport/media_fusion_feeder_plugin.h"
 #include "transport/media_fusion_bridge.h"
@@ -243,171 +244,7 @@ void log_bundle_info(const std::string& install_root)
     zn_info("[zsmart] bundle: %s", line.c_str());
 }
 
-bool json_value_equal(const Json::Value& a, const Json::Value& b)
-{
-    if (a.isBool() || b.isBool()) {
-        return a.isBool() && b.isBool() && a.asBool() == b.asBool();
-    }
-    if (a.isNumeric() && b.isNumeric()) {
-        return a.asDouble() == b.asDouble();
-    }
-    if (a.isString() && b.isString()) {
-        return a.asString() == b.asString();
-    }
-    if (a.isNull() && b.isNull()) {
-        return true;
-    }
-    return a.toStyledString() == b.toStyledString();
-}
-
-/** 比较两份生效配置 JSON，收集叶子路径差异（数组/对象整体视为叶子）。 */
-void json_diff(const Json::Value& a, const Json::Value& b,
-               const std::string& prefix, std::vector<std::string>& out)
-{
-    if (a.isObject() && b.isObject()) {
-        Json::Value::Members names = a.getMemberNames();
-        for (const auto& m : b.getMemberNames()) {
-            if (std::find(names.begin(), names.end(), m) == names.end()) {
-                names.push_back(m);
-            }
-        }
-        for (const auto& m : names) {
-            const std::string path = prefix.empty() ? m : prefix + "." + m;
-            json_diff(a[m], b[m], path, out);
-        }
-        return;
-    }
-    if (!json_value_equal(a, b)) {
-        out.push_back(prefix);
-    }
-}
-
 /** 配置热应用：重新加载分层配置 → 设备管线/规则引擎应用 → 汇总分类结果。 */
-struct ConfigApplyState {
-    std::string config_dir;
-    std::string install_root;
-    std::string effective_json;
-    ipc_mini::core::IDevicePipeline* device{nullptr};
-    zsmart::event::AlarmRulePlugin* alarms{nullptr};
-    zsmart::record::RecordController* recorder{nullptr};
-    zsmart::transport::MediaFusionFeederPlugin* feeder{nullptr};
-    zsmart::transport::MediaFusionBridge* bridge{nullptr};
-    std::mutex mutex;
-
-    std::string apply()
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        Json::Value out(Json::objectValue);
-        out["ok"] = true;
-        out["applied"] = Json::Value(Json::arrayValue);
-        out["restarted"] = Json::Value(Json::arrayValue);
-        out["need_restart"] = Json::Value(Json::arrayValue);
-        auto push_all = [&out](const char* key,
-                               const std::vector<std::string>& values) {
-            for (const auto& v : values) {
-                out[key].append(v);
-            }
-        };
-
-        ipc_mini::config::RuntimeConfig next;
-        ipc_mini::config::ConfigDiagnostics diag;
-        std::string err;
-        if (!ipc_mini::config::load_runtime_config(config_dir, next, err,
-                                                   &diag)) {
-            out["ok"] = false;
-            out["msg"] = err;
-            Json::FastWriter writer;
-            return writer.write(out);
-        }
-        ipc_mini::config::resolve_runtime_paths(next, install_root);
-
-        if (device) {
-            const auto r = device->apply_config(next);
-            if (!r.ok) {
-                out["ok"] = false;
-                out["msg"] = r.error;
-            }
-            push_all("applied", r.applied);
-            push_all("restarted", r.restarted);
-            push_all("need_restart", r.need_restart);
-        }
-
-        /* 非设备字段：与上次生效配置做叶子路径 diff。 */
-        Json::Value old_root, new_root;
-        Json::Reader old_reader, new_reader;
-        const bool have_old = old_reader.parse(effective_json, old_root, false);
-        new_reader.parse(diag.effective_json, new_root, false);
-        std::vector<std::string> changed;
-        if (have_old) {
-            json_diff(old_root, new_root, "", changed);
-        }
-        std::vector<std::string> record_hot_fields;
-        std::vector<std::string> record_restart_fields;
-        for (const auto& path : changed) {
-            if (path == "events") {
-                if (alarms) {
-                    alarms->update_rules(next.events);
-                    out["applied"].append("events");
-                } else if (!next.events.empty()) {
-                    out["need_restart"].append("events");
-                }
-                continue;
-            }
-            /* 录像：任务开关/流/格式走本地存储 API 热生效；目录/分片/保留/容量是
-             * storage 模块初始化项（下次启动由 runtime_zms.ini 生成生效）。 */
-            if (path.rfind("record.", 0) == 0) {
-                const std::string key = path.substr(7);
-                if (key == "enable" || key == "stream" || key == "format") {
-                    record_hot_fields.push_back(path);
-                } else if (key == "directory" || key == "segment_sec" ||
-                           key == "retain_sec" || key == "max_bytes_mb") {
-                    record_restart_fields.push_back(path);
-                }
-                /* record.audio 跟随 audio.enable；upload_* 暂未实现。 */
-                continue;
-            }
-            /* 设备字段已由 device->apply_config 分类。 */
-            if (path.rfind("sensor.", 0) == 0 ||
-                path.rfind("streams.", 0) == 0 ||
-                path.rfind("audio.", 0) == 0) {
-                continue;
-            }
-            /* 派生字段，不是独立配置项。 */
-            if (path == "video_codec" || path == "audio_codec") {
-                continue;
-            }
-            out["need_restart"].append(path);
-        }
-        for (const auto& f : record_restart_fields) {
-            out["need_restart"].append(f);
-        }
-        if (!record_hot_fields.empty() && recorder && feeder) {
-            feeder->set_keep_active(next.record.enable);
-            if (next.record.enable) {
-                feeder->set_active(true);
-            } else if (!bridge || !bridge->pushing()) {
-                feeder->set_active(false);
-            }
-            const auto rec = recorder->apply(next.record);
-            if (rec.ok) {
-                for (const auto& f : record_hot_fields) {
-                    out["applied"].append(f);
-                }
-            } else {
-                out["ok"] = false;
-                out["msg"] = rec.msg;
-                for (const auto& f : record_hot_fields) {
-                    out["need_restart"].append(f);
-                }
-            }
-        }
-        effective_json = diag.effective_json;
-
-        Json::FastWriter writer;
-        return writer.write(out);
-    }
-};
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -587,21 +424,48 @@ int main(int argc, char** argv)
     std::unique_ptr<web::ConfigApi> web_api;
     std::unique_ptr<web::HttpServer> web_server;
     const config::WebConfig wcfg = runtime_config.web;
-    ConfigApplyState apply_state;
-    apply_state.config_dir = config_dir;
-    apply_state.install_root = install_root;
-    apply_state.effective_json = diag.effective_json;
-    apply_state.device = app.device();
-    apply_state.alarms = alarms;
-    apply_state.recorder = &recorder;
-    apply_state.feeder = feeder;
-    apply_state.bridge = bridge.get();
+    config::ConfigApplyHooks apply_hooks;
+    if (auto* dev = app.device()) {
+        apply_hooks.apply_device = [dev](const config::RuntimeConfig& next) {
+            const auto r = dev->apply_config(next);
+            config::DeviceApplyOutcome out;
+            out.ok = r.ok;
+            out.error = r.error;
+            out.applied = r.applied;
+            out.restarted = r.restarted;
+            out.need_restart = r.need_restart;
+            return out;
+        };
+    }
+    if (alarms) {
+        apply_hooks.update_rules = [alarms](const std::vector<event::Rule>& rules) {
+            alarms->update_rules(rules);
+        };
+    }
+    if (feeder) {
+        auto* rec = &recorder;
+        auto* fd = feeder;
+        apply_hooks.apply_record = [rec](const config::RecordConfig& rc) {
+            const auto r = rec->apply(rc);
+            config::RecordApplyOutcome out;
+            out.ok = r.ok;
+            out.msg = r.msg;
+            return out;
+        };
+        apply_hooks.set_record_keep_active = [fd](bool on) { fd->set_keep_active(on); };
+        apply_hooks.set_feeder_active = [fd](bool on) { fd->set_active(on); };
+        apply_hooks.bridge_pushing = [bridge] {
+            return bridge && bridge->pushing();
+        };
+    }
+    config::ConfigApplier config_applier(config_dir, install_root,
+                                         diag.effective_json, apply_hooks);
     if (wcfg.enable) {
         /* 写回只落 runtime_overrides.json，不动 config.json / profiles / advanced 模板。 */
         web_api = std::make_unique<web::ConfigApi>(
             config_dir + "/runtime_overrides.json", diag.effective_json,
             wcfg.user, wcfg.password,
-            [&apply_state] { return apply_state.apply(); });
+            [&config_applier] { return config_applier.apply(); });
         web::HttpServer::Options wopts;
         wopts.host = "0.0.0.0";
         wopts.port = wcfg.port;
