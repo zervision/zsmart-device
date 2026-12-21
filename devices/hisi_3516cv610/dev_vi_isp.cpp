@@ -289,12 +289,20 @@ namespace hisilicon{namespace dev{
         ot_isp_3a_alg_lib ae_lib;
         ot_isp_3a_alg_lib awb_lib;
 
+        DEV_WRITE_LOG_INFO("isp stop: pipe=%d", vi_pipe);
+
         ae_lib.id  = vi_pipe;
         awb_lib.id = vi_pipe;
         strncpy_s(ae_lib.lib_name, sizeof(ae_lib.lib_name), OT_AE_LIB_NAME, sizeof(OT_AE_LIB_NAME));
         strncpy_s(awb_lib.lib_name, sizeof(awb_lib.lib_name), OT_AWB_LIB_NAME, sizeof(OT_AWB_LIB_NAME));
 
-        ss_mpi_isp_exit(vi_pipe);
+        td_s32 ret = ss_mpi_isp_exit(vi_pipe);
+        if(ret != TD_SUCCESS)
+        {
+            /* exit 失败意味着内核态可能残留 mem inited 状态；下次启动的
+             * start_isp() 会做自愈重试，这里只记录。 */
+            DEV_WRITE_LOG_WARN("ss_mpi_isp_exit failed with %#x", ret);
+        }
         m_isp_thread.join();
 
         ss_mpi_awb_unregister(vi_pipe, &awb_lib);
@@ -307,6 +315,7 @@ namespace hisilicon{namespace dev{
         ot_vi_pipe vi_pipe = m_pipes[0];
         ot_isp_3a_alg_lib ae_lib;
         ot_isp_3a_alg_lib awb_lib;
+        td_s32 ret;
 
         ae_lib.id  = vi_pipe;
         awb_lib.id = vi_pipe;
@@ -320,9 +329,39 @@ namespace hisilicon{namespace dev{
 
         ss_mpi_ae_register(vi_pipe, &ae_lib);
         ss_mpi_awb_register(vi_pipe, &awb_lib);
-        ss_mpi_isp_mem_init(vi_pipe);
-        ss_mpi_isp_set_pub_attr(vi_pipe, &m_isp_pub_attr);
-        ss_mpi_isp_init(vi_pipe);
+
+        /*
+         * 自愈：上一次进程非正常退出（崩溃 / 被 kill / 强行断电前未完成退出）时，
+         * ISP 内核态可能仍处于 "mem inited"，本次 mem_init 会报 already inited
+         * 而失败；后续 isp_init / isp_run 全部失效——现象是进程正常、音频正常、
+         * 视频 0 帧（VENC 没有输入）。mem_init 失败时先 isp_exit 清掉残留状态，
+         * 再重试一次；仍失败则视为启动失败，避免“带病运行”。
+         */
+        ret = ss_mpi_isp_mem_init(vi_pipe);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_WARN("ss_mpi_isp_mem_init failed with %#x, reset isp and retry", ret);
+            (void)ss_mpi_isp_exit(vi_pipe);
+            ret = ss_mpi_isp_mem_init(vi_pipe);
+            if(ret != TD_SUCCESS)
+            {
+                DEV_WRITE_LOG_ERROR("ss_mpi_isp_mem_init retry failed with %#x", ret);
+                return false;
+            }
+            DEV_WRITE_LOG_INFO("isp recovered from stale kernel state");
+        }
+        ret = ss_mpi_isp_set_pub_attr(vi_pipe, &m_isp_pub_attr);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_isp_set_pub_attr failed with %#x", ret);
+            return false;
+        }
+        ret = ss_mpi_isp_init(vi_pipe);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_isp_init failed with %#x", ret);
+            return false;
+        }
 
         m_isp_thread = std::thread(std::bind(&vi_isp::on_isp_proc,this));
 
@@ -427,7 +466,11 @@ namespace hisilicon{namespace dev{
             }
         }
 
-        start_isp();
+        if(!start_isp())
+        {
+            DEV_WRITE_LOG_ERROR("start isp failed!");
+            return false;
+        }
 
         //3dnr
         ot_3dnr_attr nr_attr;

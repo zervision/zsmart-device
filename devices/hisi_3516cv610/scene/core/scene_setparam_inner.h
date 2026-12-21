@@ -36,9 +36,13 @@ td_void set_run_once(td_bool val);
         }                                    \
     } while (0)
 
+/* 场景参数下发失败钩子：由设备层实现，把失败同时写入 zn 日志（无串口也能定位）。 */
+td_void scene_failed_hook(const td_char *func, td_s32 line, td_s32 ret);
+
 #define check_scene_ret(ret) do {                                                    \
         if ((ret) != TD_SUCCESS) {                                                   \
             printf("Failed at %s: LINE: %d with %#x!", __FUNCTION__, __LINE__, ret); \
+            scene_failed_hook(__FUNCTION__, __LINE__, (ret));                        \
         }                                                                            \
     } while (0)
 
