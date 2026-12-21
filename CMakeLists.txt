@@ -50,18 +50,18 @@ endif ()
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
-# 媒体引擎 SDK（进程内集成 zeroo-media-fusion）
+# 媒体引擎 SDK（进程内集成 zmedia-fusion）
 #
-# 设计：把 zeroo-media-fusion 当“库”同进程集成——SoC 流水线 → MediaSource →
+# 设计：把 zmedia-fusion 当“库”同进程集成——SoC 流水线 → MediaSource →
 #       zms 入站（zms_live_ingest_input_*）→ 引擎内置 WHIP 客户端推到云端。
 #       不再有 RTP-PS 本地回路，也不再有独立 zmedia-fusion 进程。
 #
-# 依赖：先在 zeroo-media-fusion 用 cmake/toolchains/hisilicon-arm32-musl.cmake
+# 依赖：先在 zmedia-fusion 用 cmake/toolchains/hisilicon-arm32-musl.cmake
 #       构建出 libzms.so + libznet.so + libzbase.so + 模块 .so（webrtc/storage…）。
 #   共享库 libzms/libznet/libzbase 随程序部署；zsignal/zjson 用静态库。
 # ---------------------------------------------------------------------------
-set(MEDIA_FUSION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../zeroo-media-fusion"
-    CACHE PATH "zeroo-media-fusion 仓库根（进程内媒体引擎 SDK 来源）")
+set(MEDIA_FUSION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../zmedia-fusion"
+    CACHE PATH "zmedia-fusion 仓库根（进程内媒体引擎 SDK 来源）")
 set(ZMS_SDK_BIN "${MEDIA_FUSION_ROOT}/build/arm32/bin"
     CACHE PATH "zms 共享库目录（libzms/libznet/libzbase.so + modules/）")
 set(ZMS_SDK_STATIC "${MEDIA_FUSION_ROOT}/build/arm32/_libs"
