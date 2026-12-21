@@ -79,6 +79,10 @@ int main()
         CHECK(r["record"]["upload_token"].asString() == "rec-secret");
         CHECK(r["webrtc"]["ice_servers"][Json::Value::UInt(1)]["username"].asString() == "turn-user");
         CHECK(r["webrtc"]["ice_servers"][Json::Value::UInt(1)]["credential"].asString() == "turn-pass");
+        /* 原本没有账号的 stun 条目写回后也不能凭空多出 null 字段（解析端会报
+         * "username must be a string" 导致设备起不来）。 */
+        CHECK(!r["webrtc"]["ice_servers"][Json::Value::UInt(0)].isMember("username"));
+        CHECK(!r["webrtc"]["ice_servers"][Json::Value::UInt(0)].isMember("credential"));
     }
 
     /* 3) 用户在页面显式改了别的字段 + 掩码回传：非敏感字段用新值，敏感字段保留旧值。 */

@@ -95,7 +95,9 @@ void restore_ice_servers(Json::Value& posted_webrtc, const Json::Value& previous
             (prev_servers.isArray() && i < prev_servers.size()) ? prev_servers[i]
                                                                 : Json::Value();
         for (const char* key : {"username", "credential"}) {
-            if (!is_mask(s[key])) {
+            /* 先判 isMember：非 const operator[] 会凭空建 null 成员，写回配置后
+             * 解析端报 "username must be a string" 导致设备起不来。 */
+            if (!s.isMember(key) || !is_mask(s[key])) {
                 continue;
             }
             if (prev.isObject() && !prev[key].isNull()) {

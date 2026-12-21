@@ -120,16 +120,18 @@ bool parse_ice_servers(const Json::Value& ice, const char* where,
         }
         WebRtcIceServerConfig server;
         server.urls = item["urls"].asString();
-        if (item.isMember("username") && !item["username"].isString()) {
+        if (item.isMember("username") && !item["username"].isString() &&
+            !item["username"].isNull()) {
             error = std::string(where) + "[].username must be a string";
             return false;
         }
-        if (item.isMember("credential") && !item["credential"].isString()) {
+        if (item.isMember("credential") && !item["credential"].isString() &&
+            !item["credential"].isNull()) {
             error = std::string(where) + "[].credential must be a string";
             return false;
         }
-        server.username = item.get("username", "").asString();
-        server.credential = item.get("credential", "").asString();
+        server.username = item["username"].isString() ? item["username"].asString() : "";
+        server.credential = item["credential"].isString() ? item["credential"].asString() : "";
         if (!server.urls.empty() && server.urls.size() <= 1024) {
             servers.push_back(std::move(server));
         }
