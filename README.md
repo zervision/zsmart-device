@@ -45,3 +45,18 @@ export HISI_SDK_SOURCE=/path/to/Hi3516CV610_SDK/smp/a7_linux/source
 标准场景只需改 `etc/config.json` 三处：`profile`（security 安防 / smart_home 智能家居）、`device_id`、`signaling.url`。
 
 `push` 段指定 zmedia-fusion 的收流目标；`web` 段开管理台，`www/` 拷到 `/opt/zsmart/www`，浏览器访问 `http://<设备IP>/`。`web.user/password` 非空时 REST API 要求 HTTP Basic 鉴权；管理台保存的修改写入 `etc/runtime_overrides.json`，不改写模板文件。
+
+## 部署（板端）
+
+板端需要 `zsmart-device` 与 media-fusion 的 `lib/*.so`、`modules/*.so` 来自**同一次构建**（配置结构体/ABI 必须一致），不要逐文件手工拷贝。用整包脚本一步到位：
+
+```bash
+# 先构建两仓（zeroo-smart-device ./build.sh；zeroo-media-fusion arm32）
+bash scripts/deploy_nfs.sh deploy /home/youyan/nfs/zsd   # 成包并整体替换
+bash scripts/deploy_nfs.sh verify /home/youyan/nfs/zsd   # 按 manifest 校验 sha256
+```
+
+脚本在 `dist/zsd-bundle-<version>/` 生成整包：`zsmart-device`（strip 后）、`lib/`、`modules/` 与 `manifest.json`（版本、两仓 git 提交、每个文件的 sha256）；替换时把目标目录里被覆盖的文件备份到同级 `zsd-bak-<时间>/`。板端重启后日志里会出现：
+
+- `[zsmart] bundle: version=<v> device=<rev> media=<rev>`：确认实际运行的是哪一份构建；
+- `[hisi-device] selfcheck: vi_isp=ok venc=ok vui=ok scene_iq=ok audio=ok capture=ok`：启动自检摘要（关键项失败为 `FAILED`/`DEGRADED`）。
