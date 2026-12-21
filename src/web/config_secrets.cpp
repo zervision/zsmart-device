@@ -50,7 +50,9 @@ void mask_all(Json::Value& root)
         mask_string(root["signaling"], "token");
     }
     if (root.isMember("webrtc")) {
-        mask_string(root["webrtc"], "signaling_token");
+        /* webrtc.signaling_token 是板端预览页要用的观看 token（viewer 身份，
+         * 页面同源读取），掩掉页面就无法连信令；只掩真正的设备身份与静态
+         * TURN 账号。 */
         mask_ice_servers(root["webrtc"]);
     }
 }
@@ -115,7 +117,6 @@ void restore_all(Json::Value& posted, const Json::Value& previous)
         restore_string(posted["signaling"], previous["signaling"], "token");
     }
     if (posted.isMember("webrtc")) {
-        restore_string(posted["webrtc"], previous["webrtc"], "signaling_token");
         restore_ice_servers(posted["webrtc"], previous["webrtc"]);
     }
 }

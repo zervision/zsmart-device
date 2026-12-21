@@ -1,7 +1,8 @@
 /*
  * 配置敏感字段掩码：GET 掩码、POST 掩码回传恢复原值。
- * 契约目标（安全文档 M1-1.2）：管理页无论是否登录，都拿不到 device/viewer
- * token、上传 token、TURN 账号的真值；保存时这些字段不被掩码覆盖。
+ * 契约目标（安全文档 M1-1.2）：管理页拿不到 device token、上传 token、
+ * 静态 TURN 账号的真值；保存时这些字段不被掩码覆盖。webrtc.signaling_token
+ * 是板端预览页连信令要用的观看 token，故意不掩码。
  */
 #include "web/config_secrets.h"
 
@@ -52,7 +53,8 @@ int main()
         const Json::Value m = parse(zsmart::web::mask_config_secrets(kBaseConfig));
         CHECK(m["upload_token"].asString() == zsmart::web::kSecretMask);
         CHECK(m["signaling"]["token"].asString() == zsmart::web::kSecretMask);
-        CHECK(m["webrtc"]["signaling_token"].asString() == zsmart::web::kSecretMask);
+        /* viewer 观看 token 不掩码：板端预览页要直接用来连信令 */
+        CHECK(m["webrtc"]["signaling_token"].asString() == "viewer-token");
         CHECK(m["record"]["upload_token"].asString() == zsmart::web::kSecretMask);
         CHECK(m["webrtc"]["ice_servers"][Json::Value::UInt(1)]["username"].asString() ==
               zsmart::web::kSecretMask);
