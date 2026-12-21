@@ -698,7 +698,7 @@ static td_s32 cmos_isp_get_default(ot_vi_pipe vi_pipe, ot_isp_cmos_default *isp_
     isp_def->key.bit1_wdr     = 1;
     isp_def->wdr              = &g_cmos_wdr;
 
-    isp_def->key.bit1_lsc      = 0;
+    isp_def->key.bit1_lsc      = 1;
     isp_def->lsc               = &g_cmos_lsc;
 
     isp_def->key.bit1_acs      = 0;
