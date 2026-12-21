@@ -2,9 +2,11 @@
 
 **智能物联（AIoT）基于华为海思 SoC 的智能设备开发工具箱**
 
+设计文档：[zdevice 文档](../zdesign/zdevice/README.md)；代码仓不含设计文档。
+
 让嵌入式智能设备集成开发变得简单，SoC 流水线统一抽象，媒体能力统一到 zeroo-media-fusion，图像智能配套自动训练与优化。
 
-![zeroo-smart-device 在整体架构中的位置（设备层）](docs/assets/zeroo-smart-device.jpeg)
+![zeroo-smart-device 在整体架构中的位置（设备层）](assets/zeroo-smart-device.jpeg)
 
 ---
 
@@ -16,7 +18,7 @@
 - 采集编码：VI/ISP、H.264/H.265、G.711 音频，OSD 叠加
 - 智能：YOLOv8 跑 SVP NPU，检测框坐标走 `detection_report` 上报，不二次编码视频
 - 传输：`rtp_push_plugin` 推流（P1 启用），与上报一样是插件，新增协议不改主程序
-- 配置：分层 JSONC —— `etc/config.json`（薄入口：`profile` + 必改项）+ `etc/profiles/<profile>.json`（场景推荐标准）+ `etc/advanced.json`（高级项，日常不动）；完整字段说明见 [docs/config.md](docs/config.md)
+- 配置：分层 JSONC —— `etc/config.json`（薄入口：`profile` + 必改项）+ `etc/profiles/<profile>.json`（场景推荐标准）+ `etc/advanced.json`（高级项，日常不动）；完整字段说明见 zdesign 文档仓库 [zdevice/01-配置体系.md](../zdesign/zdevice/01-配置体系.md)
 - 内嵌 Web 管理台：轻量 HTTP 服务 + 配置 REST API + 离线 SPA（`www/`，无构建、无 CDN）
 
 ## 编译和构建
