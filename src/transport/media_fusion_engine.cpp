@@ -3,6 +3,7 @@
 #include "media/media_format.h"
 #include "media/media_frame.h"
 
+#include <zms/core/abi.h>
 #include <zms/server.h>
 #include <zms/core/module.h>
 #include <zms/core/event.h>
@@ -62,9 +63,15 @@ bool MediaFusionEngine::init(const Options& opts)
     /* 2. 业务模块早期装配（storage/webrtc 的 EARLY_INIT）：必须在 server 创建前
      *    注入宿主扩展点与配置路径，否则存储模块的录制/回放路由不会挂载。 */
     const char* ini = opts_.config_ini.empty() ? nullptr : opts_.config_ini.c_str();
+    zn_info("[zms] abi: %s", zms_abi_describe());
     {
         zms_config early_cfg;
+        std::memset(&early_cfg, 0, sizeof(early_cfg));
         zms_config_default(&early_cfg);
+        if (zms_config_check(&early_cfg) != 0) {
+            zn_error("[zms] config ABI mismatch (%s)", zms_abi_describe());
+            return false;
+        }
         if (ini) {
             (void)zms_config_load_ini(&early_cfg, ini);
         }

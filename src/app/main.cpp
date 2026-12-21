@@ -23,7 +23,9 @@
 #include "record/record_controller.h"
 
 #include <zn/util/log.h>
+#include <zms/core/abi.h>
 #include <zms/ops/config/config.h>
+#include <dlfcn.h>
 #include <json/json.h>
 
 #include <algorithm>
@@ -144,6 +146,36 @@ void apply_runtime_config(const ipc_mini::config::RuntimeConfig& config,
 }
 
 /**
+ * 启动期 ABI 校验：设备端与 libzms.so 必须来自同一次构建（见 zeroo-media-fusion
+ * docs/zeroo-media-fusion ABI契约.md）。用 dlsym 弱查找 zms_abi_verify：链接到
+ * 旧版 libzms.so 时能给出可读报错并退出，而不是在后续首次使用结构体时随机崩溃。
+ */
+bool verify_zms_abi()
+{
+    using verify_fn = int (*)(unsigned, unsigned);
+    using describe_fn = const char *(*)(void);
+    verify_fn verify = reinterpret_cast<verify_fn>(::dlsym(RTLD_DEFAULT, "zms_abi_verify"));
+    if (!verify) {
+        std::fprintf(stderr,
+                     "[zsmart] FATAL: libzms.so 缺少 zms_abi_verify（旧版库），"
+                     "请整包部署 bundle（scripts/deploy_nfs.sh）\n");
+        return false;
+    }
+    if (verify(ZMS_ABI_VERSION, static_cast<unsigned>(sizeof(zms_config))) != 0) {
+        describe_fn describe =
+            reinterpret_cast<describe_fn>(::dlsym(RTLD_DEFAULT, "zms_abi_describe"));
+        const char* lib = describe ? describe() : "(describe unavailable)";
+        std::fprintf(stderr,
+                     "[zsmart] FATAL: zms ABI mismatch: app(zms_abi=%u config=%u) lib(%s)，"
+                     "请整包部署 bundle（scripts/deploy_nfs.sh）\n",
+                     static_cast<unsigned>(ZMS_ABI_VERSION),
+                     static_cast<unsigned>(sizeof(zms_config)), lib);
+        return false;
+    }
+    return true;
+}
+
+/**
  * 管线启动前把 zn 日志提前接入同一日志文件（路径/级别取自 zms ini）。
  *
  * VI/ISP/VENC/scene_iq 的启动日志先于引擎创建服务产生，而引擎要到
@@ -154,7 +186,13 @@ void apply_runtime_config(const ipc_mini::config::RuntimeConfig& config,
 void init_early_logging(const std::string& zms_ini)
 {
     zms_config cfg;
+    std::memset(&cfg, 0, sizeof(cfg));
     zms_config_default(&cfg);
+    if (zms_config_check(&cfg) != 0) {
+        std::fprintf(stderr, "[zsmart] FATAL: zms config ABI mismatch (%s)\n",
+                     zms_abi_describe());
+        return;
+    }
     (void)zms_config_load_ini(&cfg, zms_ini.c_str());
     zn_log_set_level(static_cast<zn_log_level_t>(cfg.general.log_level));
     if (cfg.general.log_file[0] == '\0') {
@@ -377,6 +415,11 @@ int main(int argc, char** argv)
     using namespace ipc_mini;
     using namespace zsmart;
 
+    /* ABI 校验必须在任何 zms_config / zms_* 调用之前（含启动期日志初始化）。 */
+    if (!verify_zms_abi()) {
+        return 3;
+    }
+
     const std::string config_dir = find_config_directory(argc, argv, argv[0]);
     const std::string install_root = dirname_of(config_dir);
     bool check_only = false;
@@ -481,6 +524,7 @@ int main(int argc, char** argv)
     feed_cfg.module_dir = install_root + "/modules";
     /* 先接日志，管线启动（VI/ISP/VENC/scene_iq）的日志才能落进日志文件。 */
     init_early_logging(feed_cfg.zms_config);
+    zn_info("[zsmart] zms abi: %s", zms_abi_describe());
     log_bundle_info(install_root);
 
     auto feeder_owner = std::make_unique<transport::MediaFusionFeederPlugin>(feed_cfg);

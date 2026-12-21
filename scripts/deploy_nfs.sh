@@ -71,6 +71,22 @@ git_rev() {
   fi
 }
 
+# 对 arm 产物做 strip（只去调试信息，保留动态符号）；工具缺失时告警并保留符号。
+STRIP_TOOL=""
+for cand in arm-linux-musleabi-strip /opt/linux/x86-arm/arm-v01c02-linux-musleabi-gcc/bin/arm-linux-musleabi-strip; do
+  if command -v "$cand" >/dev/null 2>&1 || [[ -x "$cand" ]]; then
+    STRIP_TOOL="$cand"
+    break
+  fi
+done
+
+strip_arm() {
+  local f="$1"
+  if [[ -n "$STRIP_TOOL" ]]; then
+    "$STRIP_TOOL" --strip-unneeded "$f"
+  fi
+}
+
 # verify：按目标目录里的 manifest.json 校验文件 sha256。
 cmd_verify() {
   local target="${1%/}"
@@ -113,24 +129,23 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/lib" "$STAGE/modules"
 
 install -m 0755 "$DEVICE_BIN" "$STAGE/zsmart-device"
-if [[ $DO_STRIP -eq 1 ]]; then
-  if command -v arm-linux-musleabi-strip >/dev/null 2>&1; then
-    arm-linux-musleabi-strip "$STAGE/zsmart-device"
-  elif [[ -x /opt/linux/x86-arm/arm-v01c02-linux-musleabi-gcc/bin/arm-linux-musleabi-strip ]]; then
-    /opt/linux/x86-arm/arm-v01c02-linux-musleabi-gcc/bin/arm-linux-musleabi-strip "$STAGE/zsmart-device"
-  else
-    echo "warn: 未找到 arm-linux-musleabi-strip，保留调试符号" >&2
-  fi
-fi
-
 for lib in "${LIBS[@]}"; do
   [[ -f "$MEDIA_BIN/$lib" ]] || { echo "缺少 $MEDIA_BIN/$lib（先构建 media-fusion arm32）" >&2; exit 1; }
   install -m 0755 "$MEDIA_BIN/$lib" "$STAGE/lib/$lib"
+  [[ $DO_STRIP -eq 1 ]] && strip_arm "$STAGE/lib/$lib"
 done
 for mod in "${MODULES[@]}"; do
   [[ -f "$MEDIA_BIN/modules/$mod" ]] || { echo "缺少 $MEDIA_BIN/modules/$mod（先构建 media-fusion arm32）" >&2; exit 1; }
   install -m 0755 "$MEDIA_BIN/modules/$mod" "$STAGE/modules/$mod"
+  [[ $DO_STRIP -eq 1 ]] && strip_arm "$STAGE/modules/$mod"
 done
+if [[ $DO_STRIP -eq 1 ]]; then
+  if [[ -n "$STRIP_TOOL" ]]; then
+    strip_arm "$STAGE/zsmart-device"
+  else
+    echo "warn: 未找到 arm-linux-musleabi-strip，保留调试符号" >&2
+  fi
+fi
 
 # ── 2. 生成 manifest.json ──────────────────────────────────────────────
 built_at="$(date '+%Y-%m-%dT%H:%M:%S%z')"
