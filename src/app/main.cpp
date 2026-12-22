@@ -34,6 +34,7 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -196,6 +197,9 @@ void init_early_logging(const std::string& zms_ini)
     }
     (void)zms_config_load_ini(&cfg, zms_ini.c_str());
     zn_log_set_level(static_cast<zn_log_level_t>(cfg.general.log_level));
+    if (const char* env = std::getenv("ZMS_LOG_LEVEL")) {
+        (void)zn_log_set_level_by_name(env);
+    }
     if (cfg.general.log_file[0] == '\0') {
         return;
     }

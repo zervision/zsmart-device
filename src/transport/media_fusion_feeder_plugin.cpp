@@ -59,7 +59,7 @@ void log_mem_diag(const std::string& app, const std::string& stream)
     for (int i = 0; i < nb && i < 9; ++i) {
         pool_bytes += static_cast<size_t>(counts[i]) * kBucketCap[i];
     }
-    zn_info("[zms-mem] rss=%ldK vsz=%ldK gop=%zuK readers=%d pool=%zuK "
+    zn_debug("[zms-mem] rss=%ldK vsz=%ldK gop=%zuK readers=%d pool=%zuK "
             "bkts=[%u %u %u %u %u %u %u %u %u]",
             rss_pages * page_kb, vsz_pages * page_kb, gop_bytes / 1024, readers,
             pool_bytes / 1024, counts[0], counts[1], counts[2], counts[3], counts[4],
@@ -177,7 +177,7 @@ void MediaFusionFeederPlugin::on_video(
         video_keyframes_.fetch_add(1);
     }
     if (n <= 3 || (n % 90) == 0) {
-        zn_info("[zms-feed] video #%llu codec=%s key=%d size=%zu pts=%lld",
+        zn_debug("[zms-feed] video #%llu codec=%s key=%d size=%zu pts=%lld",
                 (unsigned long long)n, codec_name(frame->codec()),
                 frame->keyframe() ? 1 : 0, frame->size(), (long long)frame->pts_ms());
     }
@@ -195,7 +195,7 @@ void MediaFusionFeederPlugin::on_audio(
 {
     const uint64_t n = ++audio_frames_;
     if (n <= 3 || (n % 150) == 0) {
-        zn_info("[zms-feed] audio #%llu codec=%s size=%zu pts=%lld",
+        zn_debug("[zms-feed] audio #%llu codec=%s size=%zu pts=%lld",
                 (unsigned long long)n, codec_name(frame->codec()), frame->size(),
                 (long long)frame->pts_ms());
     }
