@@ -3,7 +3,6 @@
 #include "config/stream_config.h"
 #include "core/device_pipeline.h"
 #include "media/detection_source.h"
-#include "encoded_stream_channel.h"
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -19,10 +18,11 @@ class yolov8;
 namespace ipc_mini::device_adapter {
 
 class AiStreamPublisher;
+class EncodedStreamChannel;
 
 struct HisiliconPipelineOptions {
     int32_t sys_flag{0};
-    lane_divide_mode_t lane_mode{};
+    int32_t lane_mode{0};
     int32_t sensor_width{2560};
     int32_t sensor_height{1440};
     int32_t sensor_fps{30};

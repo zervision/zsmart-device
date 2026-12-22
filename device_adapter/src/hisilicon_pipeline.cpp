@@ -1,6 +1,7 @@
 #include "hisilicon_pipeline.h"
 
 #include "ai_stream_publisher.h"
+#include "encoded_stream_channel.h"
 #include "dev_osd.h"
 #include "dev_vi_isp.h"
 #include "dev_scene_iq.h"
@@ -54,7 +55,7 @@ HisiliconPipelineOptions hisilicon_options_from_runtime_config(
     const config::RuntimeConfig& config)
 {
     HisiliconPipelineOptions device{};
-    device.lane_mode = static_cast<lane_divide_mode_t>(config.sensor.lane_mode);
+    device.lane_mode = config.sensor.lane_mode;
     device.sensor_width = config.sensor.width;
     device.sensor_height = config.sensor.height;
     device.sensor_fps = config.sensor.fps;
@@ -145,7 +146,8 @@ bool HisiliconPipeline::start(const std::shared_ptr<media::MediaSource>& source)
     /* IQ 参数目录交给设备层，VI/ISP 启动完成后会据此下发 scene_auto 参数。 */
     hisilicon::dev::scene_iq::set_dir(options_.iq_dir);
 
-    if (!hisilicon::dev::chn::init(options_.sys_flag, options_.lane_mode,
+    if (!hisilicon::dev::chn::init(options_.sys_flag,
+                                  static_cast<lane_divide_mode_t>(options_.lane_mode),
                                    options_.sensor_width, options_.sensor_height,
                                    options_.sensor_fps, options_.wdr_mode)) {
         return false;
