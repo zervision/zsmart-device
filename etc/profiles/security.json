@@ -2,8 +2,8 @@
 // 场景配置 · security（安防推荐）
 //
 // 推荐标准（安防：兼容性最稳）：
-//   主码流  1920x1080@25  H264_CBR  2048 kbps
-//   子码流  1280x720@15   H264       800 kbps（继承主码流编码）
+//   主码流  1280x720@15  H264_CBR  800 kbps（对齐 ipc-mini）
+//   子码流  1280x720@15  H264       800 kbps（继承主码流编码）
 //   音频    AAC（回放 / 平台兼容性最好）
 //   录像    默认开启，录主码流
 //   AI      YOLOv8 按需启动（有事件时才推理）
@@ -38,15 +38,15 @@
   // ── 码流 ─────────────────────────────────────────────────────────────────
   "streams": {
     "main": {
-      // 主码流：1920x1080@25 H264 AVBR 峰值 4096 kbps（2M CBR 运动时糊）
+      // 主码流：对齐 ipc-mini —— 1280x720@15 H264 CBR 800 kbps（CBR + baseline）
       "enable": true,
       "start": "boot",             // boot=开机即出流 | on_demand=按需
       "encoder": {
-        "rc_mode": "avbr",         // 中性码率控制模式（cbr | avbr）
-        "width": 1920,
-        "height": 1080,
-        "fps": 25,
-        "bitrate_kbps": 4096,
+        "rc_mode": "cbr",          // 中性码率控制模式（cbr | avbr）
+        "width": 1280,
+        "height": 720,
+        "fps": 15,
+        "bitrate_kbps": 800,
         "svc": false
       },
       "osd": { "enable": true, "x": 32, "y": 32, "font_size": 32 }
