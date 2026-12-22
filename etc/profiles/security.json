@@ -37,15 +37,15 @@
   // ── 码流 ─────────────────────────────────────────────────────────────────
   "streams": {
     "main": {
-      // 主码流：安防标准 1920x1080@25 H264 2048 kbps
+      // 主码流：1920x1080@25 H264 AVBR 峰值 4096 kbps（2M CBR 运动时糊）
       "enable": true,
       "start": "boot",             // boot=开机即出流 | on_demand=按需
       "encoder": {
-        // mode 由 video_codec 派生（H264_CBR）
+        "mode": "H264_AVBR",       // 显式指定，不再由 video_codec 派生
         "width": 1920,
         "height": 1080,
         "fps": 25,
-        "bitrate_kbps": 2048,
+        "bitrate_kbps": 4096,
         "svc": false
       },
       "osd": { "enable": true, "x": 32, "y": 32, "font_size": 32 }

@@ -737,7 +737,9 @@ namespace hisilicon{namespace dev{
         m_venc_chn_attr.venc_attr.pic_height    = m_venc_h;/*the picture height*/
         m_venc_chn_attr.venc_attr.buf_size      = std::min((uint32_t)m_venc_w * m_venc_h  * 3 / 4,H264_MAX_VENC_BUF_SIZE);/*stream buffer size*/
         m_venc_chn_attr.venc_attr.is_by_frame      = TD_TRUE;/*get stream mode is slice mode or frame mode?*/
-        m_venc_chn_attr.venc_attr.profile = 0;
+        /* 0=baseline(仅 CAVLC)、1=main(CABAC)、2=high。main 相比 baseline 同码率
+         * 画质约好 10~15%，WebRTC/浏览器均兼容。 */
+        m_venc_chn_attr.venc_attr.profile = 1;
         m_venc_chn_attr.venc_attr.h264_attr.rcn_ref_share_buf_en = TD_TRUE;
         m_venc_chn_attr.venc_attr.h264_attr.frame_buf_ratio = 75;
         m_venc_chn_attr.gop_attr.gop_mode = OT_VENC_GOP_MODE_NORMAL_P;
