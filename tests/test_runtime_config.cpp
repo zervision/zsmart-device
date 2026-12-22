@@ -471,6 +471,7 @@ void test_device_capability_validation()
     cfg.sensor.fps = 30;
     cfg.streams.main.enable = true;
     cfg.streams.main.mode = "H264_AVBR";
+    cfg.streams.main.rc_mode = "avbr";
     cfg.streams.main.width = 1920;
     cfg.streams.main.height = 1080;
     cfg.streams.main.fps = 25;
@@ -487,10 +488,11 @@ void test_device_capability_validation()
     /* 窄能力：不支持 AVBR */
     ipc_mini::device::DeviceCapabilities caps = ipc_mini::device::generic_capabilities();
     caps.driver = "test-soc";
-    caps.encoder_modes = {"H264_CBR"};
+    caps.rc_modes = {"cbr"};
     CHECK(!ipc_mini::config::validate_for_device(cfg, caps, err), "narrow caps reject AVBR");
-    CHECK(err.find("不支持") != std::string::npos && err.find("H264_AVBR") != std::string::npos,
-          "error names rejected mode");
+    CHECK(err.find("不支持") != std::string::npos &&
+              err.find("avbr") != std::string::npos,
+          "error names rejected rc_mode");
 
     /* 窄能力：分辨率超限 */
     caps = ipc_mini::device::generic_capabilities();
@@ -504,6 +506,59 @@ void test_device_capability_validation()
     caps.max_fps = 15;
     CHECK(!ipc_mini::config::validate_for_device(cfg, caps, err), "narrow caps reject 25fps");
     CHECK(err.find("超过设备能力") != std::string::npos, "error names fps cap");
+}
+
+/* 中性码率控制词表：rc_mode=avbr → 派生 mode=H264_AVBR；旧 mode 写法仍兼容。 */
+void test_neutral_rc_mode()
+{
+    const std::string dir = "tmp_neutral_rc";
+    fs::create_directories(dir);
+    {
+        std::ofstream f(dir + "/config.json");
+        f << R"({
+          "device_id": "d1",
+          "profile": "",
+          "video_codec": "h264",
+          "sensor": {"name": "S", "width": 2560, "height": 1440, "fps": 30},
+          "streams": {
+            "main": {"enable": true, "encoder": {"rc_mode": "avbr", "width": 1920, "height": 1080, "fps": 25, "bitrate_kbps": 4096}},
+            "sub": {"enable": false},
+            "ai": {"enable": false}
+          },
+          "signaling": {"enable": false}
+        })";
+    }
+    ipc_mini::config::RuntimeConfig cfg;
+    std::string err;
+    CHECK(ipc_mini::config::load_runtime_config(dir, cfg, err, nullptr),
+          "rc_mode=avbr config loads");
+    CHECK(cfg.streams.main.rc_mode == "avbr", "neutral rc_mode parsed");
+    CHECK(cfg.streams.main.mode == "H264_AVBR", "legacy mode derived from rc_mode");
+
+    /* 旧写法 H265_CBR 仍解析出中性词 */
+    const std::string dir2 = "tmp_neutral_rc2";
+    fs::create_directories(dir2);
+    {
+        std::ofstream f(dir2 + "/config.json");
+        f << R"({
+          "device_id": "d1",
+          "video_codec": "h265",
+          "sensor": {"name": "S", "width": 2560, "height": 1440, "fps": 30},
+          "streams": {
+            "main": {"enable": true, "encoder": {"mode": "H265_CBR", "width": 1280, "height": 720, "fps": 15, "bitrate_kbps": 1000}},
+            "sub": {"enable": false},
+            "ai": {"enable": false}
+          },
+          "signaling": {"enable": false}
+        })";
+    }
+    ipc_mini::config::RuntimeConfig cfg2;
+    CHECK(ipc_mini::config::load_runtime_config(dir2, cfg2, err, nullptr),
+          "legacy mode config loads");
+    CHECK(cfg2.streams.main.rc_mode == "cbr" && cfg2.streams.main.mode == "H265_CBR",
+          "legacy mode maps to neutral rc_mode");
+    fs::remove_all(dir);
+    fs::remove_all(dir2);
 }
 
 /* 派生规则：快门上限 = min(1/fps, 1/50s)。 */
@@ -526,6 +581,7 @@ int main(void)
     test_events_parse();
     test_legacy_aliases_and_paths();
     test_device_capability_validation();
+    test_neutral_rc_mode();
     test_derive_exposure_rule();
 
     if (g_fail) {

@@ -15,8 +15,10 @@ namespace ipc_mini::device {
 struct DeviceCapabilities {
     /** 适配器标识（如 "hisilicon" / "generic"），用于日志与诊断。 */
     std::string driver{"generic"};
-    /** 支持的视频编码模式（当前配置词表：H264_CBR / H264_AVBR / H265_CBR / H265_AVBR）。 */
-    std::vector<std::string> encoder_modes;
+    /** 支持的视频编码族（中性词：h264 / h265）。 */
+    std::vector<std::string> video_codecs;
+    /** 支持的码率控制模式（中性词：cbr / avbr / vbr）。 */
+    std::vector<std::string> rc_modes;
     /** 采集/编码分辨率上限（像素）。 */
     int max_width{0};
     int max_height{0};
@@ -42,7 +44,8 @@ inline DeviceCapabilities generic_capabilities()
 {
     DeviceCapabilities caps;
     caps.driver = "generic";
-    caps.encoder_modes = {"H264_CBR", "H264_AVBR", "H265_CBR", "H265_AVBR"};
+    caps.video_codecs = {"h264", "h265"};
+    caps.rc_modes = {"cbr", "avbr"};
     caps.max_width = 3840;
     caps.max_height = 2160;
     caps.max_fps = 60;

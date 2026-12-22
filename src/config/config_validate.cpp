@@ -12,25 +12,24 @@ namespace ipc_mini::config {
 namespace detail {
 namespace {
 
-bool mode_supported(const device::DeviceCapabilities& caps,
-                    const std::string& mode)
+bool in_list(const std::vector<std::string>& list, const std::string& v)
 {
-    for (const auto& m : caps.encoder_modes) {
-        if (m == mode) {
+    for (const auto& item : list) {
+        if (item == v) {
             return true;
         }
     }
     return false;
 }
 
-std::string join_modes(const std::vector<std::string>& modes)
+std::string join_list(const std::vector<std::string>& items)
 {
     std::string out;
-    for (std::size_t i = 0; i < modes.size(); ++i) {
+    for (std::size_t i = 0; i < items.size(); ++i) {
         if (i > 0) {
             out += " / ";
         }
-        out += modes[i];
+        out += items[i];
     }
     return out;
 }
@@ -39,9 +38,18 @@ bool check_stream_caps(const device::DeviceCapabilities& caps,
                        const char* stream_name,
                        const EncodedStreamConfig& st, std::string& error)
 {
-    if (!mode_supported(caps, st.mode)) {
-        error = std::string("streams.") + stream_name + ".encoder.mode=\"" +
-                st.mode + "\" 不支持（设备能力），可选：" + join_modes(caps.encoder_modes);
+    const std::string prefix = std::string("streams.") + stream_name + ".encoder";
+    const std::string family =
+        st.mode.rfind("H265_", 0) == 0 ? "h265" :
+        st.mode.rfind("H264_", 0) == 0 ? "h264" : std::string();
+    if (family.empty() || !in_list(caps.video_codecs, family)) {
+        error = prefix + " 视频编码 \"" + (family.empty() ? st.mode : family) +
+                "\" 不支持（设备能力），可选：" + join_list(caps.video_codecs);
+        return false;
+    }
+    if (!in_list(caps.rc_modes, st.rc_mode)) {
+        error = prefix + ".rc_mode=\"" + st.rc_mode +
+                "\" 不支持（设备能力），可选：" + join_list(caps.rc_modes);
         return false;
     }
     if (st.width > caps.max_width || st.height > caps.max_height) {
@@ -109,8 +117,8 @@ bool validate_config(const RuntimeConfig& config, std::string& error,
         return false;
     }
     if (sub.enable) {
-        if (sub.mode == "inherit") {
-            error = "streams.sub.encoder.mode=inherit 应在归一化阶段解析，不应到达校验";
+        if (sub.mode == "inherit" || sub.rc_mode == "inherit") {
+            error = "streams.sub.encoder 的 inherit 应在归一化阶段解析，不应到达校验";
             return false;
         }
         if (!positive(sub.width) || !positive(sub.height) ||
@@ -312,6 +320,9 @@ void apply_inherit_modes(StreamsConfig& streams)
 {
     if (streams.sub.mode == "inherit" || streams.sub.mode.empty()) {
         streams.sub.mode = streams.main.mode;
+    }
+    if (streams.sub.rc_mode == "inherit" || streams.sub.rc_mode.empty()) {
+        streams.sub.rc_mode = streams.main.rc_mode;
     }
 }
 

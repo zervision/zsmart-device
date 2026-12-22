@@ -376,9 +376,9 @@ int main(int argc, char** argv)
                          cap_error.c_str());
             return 1;
         }
-        std::printf("[zsmart] device driver=%s caps=%dx%d@%d modes=%zu npu=%d wdr=%d\n",
+        std::printf("[zsmart] device driver=%s caps=%dx%d@%d codecs=%zu rc_modes=%zu npu=%d wdr=%d\n",
                     caps.driver.c_str(), caps.max_width, caps.max_height,
-                    caps.max_fps, caps.encoder_modes.size(),
+                    caps.max_fps, caps.video_codecs.size(), caps.rc_modes.size(),
                     caps.has_npu ? 1 : 0, caps.has_wdr ? 1 : 0);
     }
 

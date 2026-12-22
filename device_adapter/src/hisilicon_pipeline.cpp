@@ -87,7 +87,8 @@ device::DeviceCapabilities HisiliconPipeline::capabilities() const
 {
     device::DeviceCapabilities caps;
     caps.driver = "hisilicon";
-    caps.encoder_modes = {"H264_CBR", "H264_AVBR", "H265_CBR", "H265_AVBR"};
+    caps.video_codecs = {"h264", "h265"};
+    caps.rc_modes = {"cbr", "avbr"};
     caps.max_width = options_.sensor_width;
     caps.max_height = options_.sensor_height;
     caps.max_fps = options_.sensor_fps;

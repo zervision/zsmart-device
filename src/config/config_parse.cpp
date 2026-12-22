@@ -42,6 +42,8 @@ bool parse_encoded_stream(const Json::Value& object, const char* where,
     }
     if (!optional_string(encoder, encoder_where, "mode", defaults.mode,
                          stream.mode, error) ||
+        !optional_string(encoder, encoder_where, "rc_mode", defaults.rc_mode,
+                         stream.rc_mode, error) ||
         !optional_int(encoder, encoder_where, "width", defaults.width,
                       stream.width, error) ||
         !optional_int(encoder, encoder_where, "height", defaults.height,
@@ -497,6 +499,7 @@ bool parse_merged_config(const Json::Value& root, RuntimeConfig& config,
     EncodedStreamConfig sub_defaults;
     sub_defaults.start = StreamStart::OnDemand;
     sub_defaults.mode = "inherit";
+    sub_defaults.rc_mode = "inherit";
     sub_defaults.width = 720;
     sub_defaults.height = 480;
     sub_defaults.bitrate_kbps = 1000;

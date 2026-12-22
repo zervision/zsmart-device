@@ -35,6 +35,12 @@ struct TimeOsdConfig {
 struct EncodedStreamConfig {
     bool enable{true};
     StreamStart start{StreamStart::Boot};
+    /**
+     * 中性码率控制模式：cbr | avbr（设备能力见 DeviceCapabilities::rc_modes）。
+     * 这是配置的单一真源；mode 为兼容旧写法保留的派生值（编码族 + _RC，如 H264_AVBR）。
+     */
+    std::string rc_mode{"cbr"};
+    /** 派生兼容字段：<h264|h265>_<CBR|AVBR>，由归一化按 video_codec + rc_mode 生成。 */
     std::string mode{"H264_CBR"};
     int width{1280};
     int height{720};

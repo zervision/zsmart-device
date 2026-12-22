@@ -32,7 +32,7 @@ Json::Value* find_or_create_object(Json::Value& parent, const char* key)
 
 bool has_flat_encoder_keys(const Json::Value& stream)
 {
-    for (const char* k : {"mode", "width", "height", "fps", "bitrate_kbps", "svc"}) {
+    for (const char* k : {"mode", "rc_mode", "width", "height", "fps", "bitrate_kbps", "svc"}) {
         if (stream.isMember(k)) {
             return true;
         }
@@ -73,6 +73,61 @@ void set_stream_mode(Json::Value& stream, const std::string& mode)
     } else {
         stream["encoder"]["mode"] = mode;
     }
+}
+
+/** 从派生 mode 串取 RC 后缀：H264_AVBR → avbr（无后缀返回空）。 */
+std::string rc_mode_of_mode(const std::string& mode)
+{
+    const auto pos = mode.find('_');
+    if (pos == std::string::npos) {
+        return std::string();
+    }
+    return lower_ascii(mode.substr(pos + 1));
+}
+
+/** 读取码流显式配置的中性 encoder.rc_mode（嵌套 encoder.rc_mode 或扁平 rc_mode）。 */
+std::string stream_rc_mode_of(const Json::Value& stream, bool& present)
+{
+    present = false;
+    if (!stream.isObject()) {
+        return std::string();
+    }
+    const Json::Value* enc = &stream;
+    if (stream.isMember("encoder")) {
+        if (!stream["encoder"].isObject()) {
+            return std::string();
+        }
+        enc = &stream["encoder"];
+    }
+    if (enc->isMember("rc_mode") && (*enc)["rc_mode"].isString()) {
+        const std::string rc = (*enc)["rc_mode"].asString();
+        if (!rc.empty()) {
+            present = true;
+            return rc;
+        }
+    }
+    return std::string();
+}
+
+void set_stream_rc_mode(Json::Value& stream, const std::string& rc)
+{
+    if (stream.isMember("encoder") && stream["encoder"].isObject()) {
+        stream["encoder"]["rc_mode"] = rc;
+    } else if (has_flat_encoder_keys(stream)) {
+        stream["rc_mode"] = rc;
+    } else {
+        stream["encoder"]["rc_mode"] = rc;
+    }
+}
+
+std::string upper_ascii(std::string text)
+{
+    for (char& c : text) {
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+        }
+    }
+    return text;
 }
 
 std::string codec_family_of_mode(const std::string& mode)
@@ -183,27 +238,56 @@ bool normalize_config(Json::Value& root, std::vector<std::string>& warnings,
     }
     root["video_codec"] = video;
 
-    const std::string default_mode = (video == "h265") ? "H265_CBR" : "H264_CBR";
+    /* 中性码率控制词表：rc_mode = cbr | avbr（设备能力另校验）。
+     * 兼容旧写法 mode=H264_AVBR：从后缀取 RC；两者都给时以 rc_mode 为准并告警。
+     * 归一化后同时写出 rc_mode 与派生 mode（<h264|h265>_<CBR|AVBR>），
+     * 下游（适配器）仍可读 mode，但配置真源是 rc_mode。 */
     if (streams) {
         for (const char* name : {"main", "sub"}) {
             if (!streams->isMember(name) || !(*streams)[name].isObject()) {
                 continue;
             }
             Json::Value& st = (*streams)[name];
-            bool present = false;
-            const std::string mode = stream_mode_of(st, present);
-            if (present && mode != "inherit") {
-                if (std::strcmp(name, "sub") == 0) {
-                    const std::string fam = codec_family_of_mode(mode);
-                    if (!fam.empty() && fam != video) {
-                        warnings.push_back(
-                            "streams.sub.encoder.mode=\"" + mode +
-                            "\" 与主码流编码 \"" + video + "\" 不一致");
-                    }
-                }
-                continue;
+            bool mode_present = false;
+            const std::string mode = stream_mode_of(st, mode_present);
+            if (mode_present && mode == "inherit") {
+                mode_present = false;
             }
-            set_stream_mode(st, default_mode);
+            bool rc_present = false;
+            const std::string rc_raw = stream_rc_mode_of(st, rc_present);
+
+            std::string family =
+                mode_present ? codec_family_of_mode(mode) : std::string();
+            if (family.empty()) {
+                family = video;
+            }
+            if (std::strcmp(name, "sub") == 0 && mode_present && family != video) {
+                warnings.push_back(
+                    "streams.sub.encoder.mode=\"" + mode +
+                    "\" 与主码流编码 \"" + video + "\" 不一致");
+            }
+            std::string rc;
+            if (rc_present) {
+                rc = lower_ascii(rc_raw);
+                const std::string from_mode =
+                    mode_present ? rc_mode_of_mode(mode) : std::string();
+                if (!from_mode.empty() && from_mode != rc) {
+                    warnings.push_back("streams." + std::string(name) +
+                                       ".encoder 的 rc_mode=\"" + rc +
+                                       "\" 与 mode 后缀 \"" + from_mode +
+                                       "\" 不一致，以 rc_mode 为准");
+                }
+            } else if (mode_present) {
+                rc = rc_mode_of_mode(mode);
+                if (rc.empty()) {
+                    rc = "cbr";
+                }
+            } else {
+                rc = "cbr";
+            }
+            const std::string prefix = (family == "h265") ? "H265_" : "H264_";
+            set_stream_mode(st, prefix + upper_ascii(rc));
+            set_stream_rc_mode(st, rc);
         }
     }
     if (Json::Value* sig = find_or_create_object(root, "signaling")) {
@@ -307,10 +391,10 @@ const std::set<std::string>* allowed_children(const std::string& path)
     static const std::set<std::string> encoded_stream = {
         "enable", "start", "encoder", "osd",
         /* 旧版扁平写法（无 encoder 子对象） */
-        "mode", "width", "height", "fps", "bitrate_kbps", "svc",
+        "mode", "rc_mode", "width", "height", "fps", "bitrate_kbps", "svc",
     };
     static const std::set<std::string> encoder = {
-        "mode", "width", "height", "fps", "bitrate_kbps", "svc",
+        "mode", "rc_mode", "width", "height", "fps", "bitrate_kbps", "svc",
     };
     static const std::set<std::string> osd = {
         "enable", "x", "y", "font_size",
