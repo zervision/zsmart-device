@@ -269,14 +269,8 @@ bool normalize_config(Json::Value& root, std::vector<std::string>& warnings,
             std::string rc;
             if (rc_present) {
                 rc = lower_ascii(rc_raw);
-                const std::string from_mode =
-                    mode_present ? rc_mode_of_mode(mode) : std::string();
-                if (!from_mode.empty() && from_mode != rc) {
-                    warnings.push_back("streams." + std::string(name) +
-                                       ".encoder 的 rc_mode=\"" + rc +
-                                       "\" 与 mode 后缀 \"" + from_mode +
-                                       "\" 不一致，以 rc_mode 为准");
-                }
+                /* rc_mode 是单一真源：与旧 mode 后缀不一致时静默以 rc_mode 为准
+                 * （分层合并时 mode 常来自低优先级层，告警会误报）。 */
             } else if (mode_present) {
                 rc = rc_mode_of_mode(mode);
                 if (rc.empty()) {

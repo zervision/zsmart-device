@@ -167,6 +167,16 @@ void resolve_runtime_paths(RuntimeConfig& config,
 
 std::string format_streams_summary(const RuntimeConfig& config);
 
+/**
+ * 计算 runtime_overrides.json 的最小 diff：effective_json 相对
+ * 「不含 overrides 的分层基线（advanced → profile → config）」的叶子差异。
+ * 派生字段（video_codec/audio_codec/…/encoder.mode）不写入 diff，下次加载会重新派生。
+ * 基线无法读取时返回 false（调用方应回退为写整份配置）。
+ */
+bool compute_overrides_diff(const std::string& config_directory,
+                            const std::string& effective_json,
+                            std::string& overrides_json, std::string& error);
+
 /** --check-config 输出：加载顺序、段来源、告警与生效配置。 */
 std::string format_config_diagnostics(const ConfigDiagnostics& diagnostics);
 

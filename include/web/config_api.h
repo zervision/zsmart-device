@@ -27,7 +27,8 @@ public:
     /** 保存后热应用回调：返回 JSON 对象字符串（如 {"ok":true,"applied":[...]}），空串表示不支持热应用。 */
     using ApplyHandler = std::function<std::string()>;
 
-    ConfigApi(std::string overrides_path, std::string base_config_json,
+    ConfigApi(std::string overrides_path, std::string config_dir,
+              std::string base_config_json,
               std::string user = std::string(),
               std::string pass = std::string(),
               ApplyHandler apply_handler = ApplyHandler());
@@ -42,6 +43,7 @@ private:
     std::string status_json() const;
 
     std::string config_path_;       /* runtime_overrides.json 写回路径 */
+    std::string config_dir_;        /* 配置目录：保存时计算最小 diff 用 */
     std::string base_config_json_;  /* 启动时合并归一化后的生效配置 */
     std::string user_;
     std::string pass_;

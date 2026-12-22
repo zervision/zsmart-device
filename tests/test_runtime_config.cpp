@@ -16,6 +16,8 @@
 #include "config/derive_rules.h"
 #include "config/runtime_config.h"
 
+#include <json/json.h>
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -561,6 +563,62 @@ void test_neutral_rc_mode()
     fs::remove_all(dir2);
 }
 
+/* runtime_overrides 最小 diff：只写相对分层基线有差异的叶子，派生字段不落盘。 */
+void test_overrides_diff()
+{
+    const std::string dir = "tmp_overrides_diff";
+    fs::create_directories(dir);
+    {
+        std::ofstream f(dir + "/config.json");
+        f << R"({
+          "device_id": "d1",
+          "video_codec": "h264",
+          "sensor": {"name": "S", "width": 2560, "height": 1440, "fps": 30},
+          "streams": {
+            "main": {"enable": true, "encoder": {"rc_mode": "cbr", "width": 1920, "height": 1080, "fps": 25, "bitrate_kbps": 2048}},
+            "sub": {"enable": false},
+            "ai": {"enable": false}
+          },
+          "signaling": {"enable": false}
+        })";
+    }
+    ipc_mini::config::RuntimeConfig cfg;
+    ipc_mini::config::ConfigDiagnostics diag;
+    std::string err;
+    CHECK(ipc_mini::config::load_runtime_config(dir, cfg, err, &diag),
+          "diff baseline loads");
+
+    Json::Value eff;
+    Json::Reader reader;
+    CHECK(reader.parse(diag.effective_json, eff, false), "effective json parses");
+    eff["streams"]["main"]["encoder"]["bitrate_kbps"] = 4096;
+
+    Json::FastWriter fw;
+    const std::string eff_json = fw.write(eff);
+    std::string diff_json;
+    CHECK(ipc_mini::config::compute_overrides_diff(dir, eff_json, diff_json, err),
+          "compute_overrides_diff succeeds");
+    Json::Value diff;
+    CHECK(reader.parse(diff_json, diff, false), "diff json parses");
+    CHECK(diff.isObject() && diff.size() == 1 && diff.isMember("streams"),
+          "diff only contains changed subtree");
+    CHECK(diff["streams"]["main"]["encoder"]["bitrate_kbps"].asInt() == 4096,
+          "diff carries changed leaf");
+    CHECK(!diff["streams"]["main"]["encoder"].isMember("mode"),
+          "derived encoder.mode excluded from diff");
+    CHECK(!diff.isMember("video_codec"), "derived video_codec excluded from diff");
+
+    /* 未改动的生效配置 → diff 为空对象 */
+    std::string empty_diff;
+    CHECK(ipc_mini::config::compute_overrides_diff(dir, diag.effective_json,
+                                                   empty_diff, err),
+          "diff of unchanged config succeeds");
+    Json::Value ediff;
+    CHECK(reader.parse(empty_diff, ediff, false) && ediff.isObject() && ediff.empty(),
+          "unchanged config yields empty diff");
+    fs::remove_all(dir);
+}
+
 /* 派生规则：快门上限 = min(1/fps, 1/50s)。 */
 void test_derive_exposure_rule()
 {
@@ -582,6 +640,7 @@ int main(void)
     test_legacy_aliases_and_paths();
     test_device_capability_validation();
     test_neutral_rc_mode();
+    test_overrides_diff();
     test_derive_exposure_rule();
 
     if (g_fail) {

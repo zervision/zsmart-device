@@ -1,5 +1,6 @@
 #include "web/config_api.h"
 #include "web/config_secrets.h"
+#include "config/runtime_config.h"
 
 #include <json/json.h>
 #include <zn/util/log.h>
@@ -64,10 +65,12 @@ std::string json_str(const char* s)
 
 } // namespace
 
-ConfigApi::ConfigApi(std::string overrides_path, std::string base_config_json,
+ConfigApi::ConfigApi(std::string overrides_path, std::string config_dir,
+                     std::string base_config_json,
                      std::string user, std::string pass,
                      ApplyHandler apply_handler)
     : config_path_(std::move(overrides_path)),
+      config_dir_(std::move(config_dir)),
       base_config_json_(std::move(base_config_json)),
       user_(std::move(user)), pass_(std::move(pass)),
       apply_handler_(std::move(apply_handler)), start_ms_(now_ms())
@@ -234,8 +237,21 @@ bool ConfigApi::handle(const HttpRequest& req, HttpResponse& resp)
                 resp.body = "{\"code\":-400,\"msg\":\"" + rerr + "\"}";
                 return true;
             }
+            /* 只把相对分层基线的差异落盘（最小 diff），这样页面没改的键
+             * 仍跟随 advanced/profile/config 的变化，不会整份冻在 overrides 里。
+             * 基线不可用（如旧版配置回退）时退回写整份生效配置。 */
+            std::string to_write = restored;
+            std::string diff_json, diff_err;
+            if (!config_dir_.empty() &&
+                ipc_mini::config::compute_overrides_diff(config_dir_, restored,
+                                                         diff_json, diff_err)) {
+                to_write = diff_json;
+            } else if (!diff_err.empty()) {
+                zn_warn("[web] overrides diff failed (%s), write full config",
+                        diff_err.c_str());
+            }
             std::string err;
-            if (!write_config(restored, err)) {
+            if (!write_config(to_write, err)) {
                 resp.status = 400;
                 resp.body = "{\"code\":-400,\"msg\":\"" + err + "\"}";
                 return true;

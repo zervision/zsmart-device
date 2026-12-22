@@ -267,8 +267,8 @@ WebAdmin start_web_admin(const std::string& config_dir,
     auto applier = std::make_shared<ipc_mini::config::ConfigApplier>(
         config_dir, dirname_of(config_dir), effective_json, std::move(apply_hooks));
     admin.api = std::make_unique<zsmart::web::ConfigApi>(
-        config_dir + "/runtime_overrides.json", effective_json, wcfg.user,
-        wcfg.password, [applier] { return applier->apply(); });
+        config_dir + "/runtime_overrides.json", config_dir, effective_json,
+        wcfg.user, wcfg.password, [applier] { return applier->apply(); });
     zsmart::web::HttpServer::Options wopts;
     wopts.host = "0.0.0.0";
     wopts.port = wcfg.port;

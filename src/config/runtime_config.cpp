@@ -193,6 +193,166 @@ std::string format_streams_summary(const RuntimeConfig& config)
     return buffer;
 }
 
+namespace {
+
+bool json_leaf_equal(const Json::Value& a, const Json::Value& b)
+{
+    if (a.isBool() || b.isBool()) {
+        return a.isBool() && b.isBool() && a.asBool() == b.asBool();
+    }
+    if (a.isNumeric() && b.isNumeric()) {
+        return a.asDouble() == b.asDouble();
+    }
+    if (a.isString() && b.isString()) {
+        return a.asString() == b.asString();
+    }
+    if (a.isNull() && b.isNull()) {
+        return true;
+    }
+    return a.toStyledString() == b.toStyledString();
+}
+
+/** 递归求 diff：返回 true 表示有差异；out 为嵌套结构的差异子树。 */
+bool json_diff_node(const Json::Value& eff, const Json::Value& base, Json::Value& out)
+{
+    if (eff.isObject() && base.isObject()) {
+        Json::Value obj(Json::objectValue);
+        bool any = false;
+        for (const auto& name : eff.getMemberNames()) {
+            const Json::Value& bv = base.isMember(name) ? base[name] : Json::Value();
+            Json::Value child;
+            if (json_diff_node(eff[name], bv, child)) {
+                obj[name] = child;
+                any = true;
+            }
+        }
+        if (any) {
+            out = obj;
+        }
+        return any;
+    }
+    if (!json_leaf_equal(eff, base)) {
+        out = eff;
+        return true;
+    }
+    return false;
+}
+
+/** 写 diff 时排除的派生字段（重新加载会由归一化重新计算）。 */
+bool is_derived_key(const std::string& path)
+{
+    static const char* const kDerived[] = {
+        "video_codec",
+        "audio_codec",
+        "signaling.video_codec",
+        "signaling.audio_codec",
+        "signaling.device_id",
+        "push.stream_id",
+        "streams.main.encoder.mode",
+        "streams.sub.encoder.mode",
+        "streams.sub.mode",
+        "streams.main.mode",
+    };
+    for (const char* k : kDerived) {
+        if (path == k) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** 递归去掉派生字段；返回该节点是否保留（对象为空则丢弃）。 */
+bool strip_derived(Json::Value& node, const std::string& prefix)
+{
+    if (node.isObject()) {
+        std::vector<std::string> remove;
+        for (const auto& name : node.getMemberNames()) {
+            const std::string path = prefix.empty() ? name : prefix + "." + name;
+            if (!strip_derived(node[name], path)) {
+                remove.push_back(name);
+            }
+        }
+        for (const auto& name : remove) {
+            node.removeMember(name);
+        }
+        return !node.empty();
+    }
+    return !is_derived_key(prefix);
+}
+
+/** 读取 advanced → profile → config 三层并归一化（不含 runtime_overrides）。 */
+bool load_base_layers_json(const std::string& directory, Json::Value& root,
+                           std::string& error, Json::Value& base_no_profile_override)
+{
+    (void)base_no_profile_override;
+    Json::Value entry;
+    const std::string entry_path = path_join(directory, "config.json");
+    if (!read_json(entry_path, entry, error)) {
+        return false;
+    }
+    if (!entry.isObject()) {
+        error = "config.json: root must be an object";
+        return false;
+    }
+    root = Json::Value(Json::objectValue);
+    std::map<std::string, std::string> sources;
+    auto add_layer = [&](const std::string& path) -> bool {
+        Json::Value layer;
+        if (!read_json(path, layer, error)) {
+            return false;
+        }
+        if (!layer.isObject()) {
+            error = path + ": root must be an object";
+            return false;
+        }
+        merge_json(root, layer, "", "base", sources);
+        return true;
+    };
+    const std::string advanced = path_join(directory, "advanced.json");
+    if (file_is_regular(advanced) && !add_layer(advanced)) {
+        return false;
+    }
+    if (entry.isMember("profile") && entry["profile"].isString()) {
+        const std::string pname = entry["profile"].asString();
+        if (!pname.empty()) {
+            const std::string ppath = directory + "/profiles/" + pname + ".json";
+            if (file_is_regular(ppath) && !add_layer(ppath)) {
+                return false;
+            }
+        }
+    }
+    merge_json(root, entry, "", "config", sources);
+    std::vector<std::string> warnings;
+    return normalize_config(root, warnings, error);
+}
+
+} // namespace
+
+bool compute_overrides_diff(const std::string& config_directory,
+                            const std::string& effective_json,
+                            std::string& overrides_json, std::string& error)
+{
+    Json::Value eff;
+    Json::Reader reader;
+    if (!reader.parse(effective_json, eff, false) || !eff.isObject()) {
+        error = "有效配置不是 JSON 对象";
+        return false;
+    }
+    Json::Value base;
+    Json::Value unused(Json::objectValue);
+    if (!load_base_layers_json(config_directory, base, error, unused)) {
+        return false;
+    }
+    Json::Value diff(Json::objectValue);
+    if (!json_diff_node(eff, base, diff)) {
+        diff = Json::Value(Json::objectValue);
+    }
+    strip_derived(diff, "");
+    Json::StyledWriter writer;
+    overrides_json = writer.write(diff);
+    return true;
+}
+
 std::string format_config_diagnostics(const ConfigDiagnostics& diagnostics)
 {
     std::string out;
@@ -204,11 +364,9 @@ std::string format_config_diagnostics(const ConfigDiagnostics& diagnostics)
         out += "  - " + f + "\n";
     }
     if (!diagnostics.sources.empty()) {
-        out += "== 顶层段来源 ==\n";
+        out += "== 键来源（哪个文件设置了该键；越靠后的层优先级越高）==\n";
         for (const auto& kv : diagnostics.sources) {
-            if (kv.first.find('.') == std::string::npos) {
-                out += "  " + kv.first + " <- " + kv.second + "\n";
-            }
+            out += "  " + kv.first + " <- " + kv.second + "\n";
         }
     }
     if (!diagnostics.warnings.empty()) {
