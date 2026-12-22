@@ -3,6 +3,7 @@
 #include "ai_stream_publisher.h"
 #include "encoded_stream_channel.h"
 #include "dev_osd.h"
+#include "dev_snap.h"
 #include "dev_vi_isp.h"
 #include "dev_scene_iq.h"
 #include "dev_selfcheck.h"
@@ -323,6 +324,14 @@ void HisiliconPipeline::stop()
         stop_yolov8_locked();
     }
     ai_publisher_.reset();
+    {
+        /* 抓拍 JPEG 通道绑在 VI/VPSS 上，释放 MPP 前必须先解绑。 */
+        std::lock_guard<std::mutex> lk(snap_mutex_);
+        if (snap_) {
+            snap_->stop();
+            snap_.reset();
+        }
+    }
 
     hisilicon::dev::chn::start_capture(false);
     hisilicon::dev::chn::enable_audio_play(false);
@@ -591,6 +600,108 @@ void HisiliconPipeline::stop_yolov8_locked()
     }
     yolov8_->stop();
     yolov8_.reset();
+}
+
+int HisiliconPipeline::get_encoder_params(int channel_id, int stream_id,
+                                           device::EncoderParams* out) const
+{
+    if (!out || channel_id != options_.channel_id) {
+        return -1;
+    }
+    const config::EncodedStreamConfig* sc = nullptr;
+    if (stream_id == 0) {
+        sc = &options_.streams.main;
+    } else if (stream_id == 1) {
+        sc = &options_.streams.sub;
+    }
+    if (!sc) {
+        return -1;
+    }
+    out->codec = sc->mode.find("H265") != std::string::npos ? "H265" : "H264";
+    out->width = sc->width;
+    out->height = sc->height;
+    out->fps = sc->fps;
+    out->bitrate_kbps = sc->bitrate_kbps;
+    out->rc_mode = sc->rc_mode;
+    out->gov_length = 0; /* 当前编码通道未上报 GOP 长度 */
+    return 0;
+}
+
+int HisiliconPipeline::set_encoder_params(int channel_id, int stream_id,
+                                          const device::EncoderParams& update,
+                                          std::string* error)
+{
+    if (channel_id != options_.channel_id) {
+        return -1;
+    }
+    config::EncodedStreamConfig* sc = nullptr;
+    if (stream_id == 0) {
+        sc = &options_.streams.main;
+    } else if (stream_id == 1) {
+        sc = &options_.streams.sub;
+    }
+    if (!sc) {
+        return -1;
+    }
+    const std::string cur_codec =
+        sc->mode.find("H265") != std::string::npos ? "H265" : "H264";
+    /* 编码族/分辨率变更要重建编码通道，不能在线上热切。 */
+    if (!update.codec.empty() && update.codec != cur_codec) {
+        if (error) {
+            *error = "codec change requires stream restart";
+        }
+        return -2;
+    }
+    if ((update.width > 0 && update.width != sc->width) ||
+        (update.height > 0 && update.height != sc->height)) {
+        if (error) {
+            *error = "resolution change requires stream restart";
+        }
+        return -2;
+    }
+    const int new_fps = update.fps > 0 ? update.fps : sc->fps;
+    const int new_br = update.bitrate_kbps > 0 ? update.bitrate_kbps : sc->bitrate_kbps;
+    if (new_fps != sc->fps || new_br != sc->bitrate_kbps) {
+        if (!encoded_channel_ ||
+            !encoded_channel_->set_encoder_rc(stream_id, new_br, new_fps)) {
+            if (error) {
+                *error = "set_encoder_rc failed";
+            }
+            return -1;
+        }
+        sc->fps = new_fps;
+        sc->bitrate_kbps = new_br;
+        zn_info("[device] encoder stream=%d fps=%d bitrate=%d kbps (protocol set)", stream_id,
+                new_fps, new_br);
+    }
+    /* gov_length 目前不支持在线修改，忽略并保持成功。 */
+    return 0;
+}
+
+bool HisiliconPipeline::snapshot_jpeg(int channel_id, int stream_id,
+                                      std::vector<uint8_t>* out)
+{
+    (void)stream_id; /* JPEG 通道绑在 VI 的 VPSS 输出上，与码流无关 */
+    if (!out) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(snap_mutex_);
+    auto chn = hisilicon::dev::chn::get(channel_id);
+    if (!chn) {
+        return false;
+    }
+    if (!snap_) {
+        auto vi = chn->video_input();
+        if (!vi) {
+            return false;
+        }
+        auto created = std::make_shared<hisilicon::dev::snap>(vi);
+        if (!created->start()) {
+            return false;
+        }
+        snap_ = created;
+    }
+    return snap_->trigger_buf(*out, 80, nullptr);
 }
 
 core::DeviceApplyResult HisiliconPipeline::apply_config(

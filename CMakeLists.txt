@@ -226,6 +226,7 @@ add_executable(zsmart-device
     src/config/config_apply.cpp
     src/transport/media_fusion_engine.cpp
     src/transport/media_fusion_feeder_plugin.cpp
+    src/transport/device_ops_plugin.cpp
     src/transport/media_fusion_bridge.cpp
     src/transport/detection_report.cpp
     src/transport/udp_sender.cpp

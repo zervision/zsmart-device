@@ -2,6 +2,7 @@
 
 #include "config/runtime_config.h"
 #include "device/capabilities.h"
+#include "device/device_control.h"
 #include "device/telemetry.h"
 #include "media/detection_source.h"
 #include "media/media_source.h"
@@ -67,6 +68,36 @@ public:
         std::shared_ptr<media::DetectionSource> /*source*/)
     {
     }
+    /* ── 设备命令通道（ONVIF SetVideoEncoderConfiguration / Snapshot 等） ── */
+
+    /**
+     * 读取编码参数（stream_id: 0=main 1=sub）。成功返回 0。
+     * 默认不支持（-1），协议模块会退回用码流轨道参数。
+     */
+    virtual int get_encoder_params(int /*channel_id*/, int /*stream_id*/,
+                                   device::EncoderParams* /*out*/) const
+    {
+        return -1;
+    }
+
+    /**
+     * 在线修改编码参数：fps/bitrate 应即时生效；分辨率/编码族变更若需
+     * 重建通道返回 -2（需重启），其他失败返回 -1 并在 error 写原因。
+     */
+    virtual int set_encoder_params(int /*channel_id*/, int /*stream_id*/,
+                                   const device::EncoderParams& /*update*/,
+                                   std::string* /*error*/)
+    {
+        return -2;
+    }
+
+    /** 抓拍一帧 JPEG 到内存（实现可缓存编码通道）。默认不支持。 */
+    virtual bool snapshot_jpeg(int /*channel_id*/, int /*stream_id*/,
+                               std::vector<uint8_t>* /*out*/)
+    {
+        return false;
+    }
+
     /**
      * 热应用新配置：按字段分类为在线生效 / 进程内重启 / 需重启进程。
      * 默认实现不支持热应用，全部记为 need_restart。

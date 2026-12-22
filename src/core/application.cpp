@@ -60,6 +60,7 @@ bool Application::start()
         ProtocolContext context;
         context.media_source = media_;
         context.detection_source = detection_source;
+        context.device = device_.get();
         context.output_high_water_bytes =
             options_.profile.protocol_output_high_water_bytes;
         context.pending_frame_bytes_per_session =

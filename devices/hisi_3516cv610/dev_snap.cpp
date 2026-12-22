@@ -111,17 +111,15 @@ namespace hisilicon{namespace dev{
         m_bstart = false;
     }
 
-    bool snap::trigger(const char* path,int32_t quality,const char* str_info)
+    bool snap::capture(ot_venc_stream* stream,int32_t quality,const char* str_info)
     {
         td_s32 ret;
-        td_u32 i;
         td_s32 venc_fd;
         fd_set read_fds;
         struct timeval timeout_val;
         ot_venc_chn_status stat;
-        ot_venc_stream stream;
 
-        if(!m_bstart)
+        if(!m_bstart || !stream)
         {
             return false;
         }
@@ -189,6 +187,7 @@ namespace hisilicon{namespace dev{
         }else if(ret == 0)
         {
             DEV_WRITE_LOG_ERROR("select timeout");
+            ss_mpi_venc_stop_chn(m_venc_chn);
             return false;
         }
 
@@ -207,42 +206,80 @@ namespace hisilicon{namespace dev{
             return false;
         }
 
-        stream.pack = (ot_venc_pack *)malloc(sizeof(ot_venc_pack) * stat.cur_packs);
-        if (stream.pack == NULL)
+        stream->pack = (ot_venc_pack *)malloc(sizeof(ot_venc_pack) * stat.cur_packs);
+        if (stream->pack == NULL)
         {
             DEV_WRITE_LOG_ERROR("malloc failed");
             ss_mpi_venc_stop_chn(m_venc_chn);
             return false;
         }
-        stream.pack_cnt = stat.cur_packs;
+        stream->pack_cnt = stat.cur_packs;
 
-        ret = ss_mpi_venc_get_stream(m_venc_chn, &stream, -1);
+        ret = ss_mpi_venc_get_stream(m_venc_chn, stream, -1);
         if(ret != TD_SUCCESS)
         {
-            free(stream.pack);
+            free(stream->pack);
+            stream->pack = NULL;
             DEV_WRITE_LOG_ERROR("ss_mpi_get_stream failed with %#x", ret);
             ss_mpi_venc_stop_chn(m_venc_chn);
             return false;
         }
+        return true;
+    }
 
-        FILE* f = fopen(path,"wb");
-        if(!f)
+    void snap::finish(ot_venc_stream* stream)
+    {
+        ss_mpi_venc_release_stream(m_venc_chn, stream);
+        free(stream->pack);
+        stream->pack = NULL;
+        ss_mpi_venc_stop_chn(m_venc_chn);
+    }
+
+    bool snap::trigger(const char* path,int32_t quality,const char* str_info)
+    {
+        td_u32 i;
+        ot_venc_stream stream;
+        FILE* f;
+
+        memset(&stream,0,sizeof(stream));
+        if(!capture(&stream,quality,str_info))
         {
-            free(stream.pack);
-            ss_mpi_venc_release_stream(m_venc_chn, &stream);
-            ss_mpi_venc_stop_chn(m_venc_chn);
             return false;
         }
-        for (i = 0; i < stream.pack_cnt; i++) 
+        f = fopen(path,"wb");
+        if(!f)
+        {
+            finish(&stream);
+            return false;
+        }
+        for (i = 0; i < stream.pack_cnt; i++)
         {
             fwrite(stream.pack[i].addr + stream.pack[i].offset,stream.pack[i].len - stream.pack[i].offset, 1,f);
         }
-
         fclose(f);
-        ss_mpi_venc_release_stream(m_venc_chn, &stream);
-        free(stream.pack);
-        ss_mpi_venc_stop_chn(m_venc_chn);
+        finish(&stream);
         return true;
+    }
+
+    bool snap::trigger_buf(std::vector<uint8_t>& out,int32_t quality,const char* str_info)
+    {
+        td_u32 i;
+        ot_venc_stream stream;
+
+        memset(&stream,0,sizeof(stream));
+        out.clear();
+        if(!capture(&stream,quality,str_info))
+        {
+            return false;
+        }
+        for (i = 0; i < stream.pack_cnt; i++)
+        {
+            const uint8_t* p = (const uint8_t*)(stream.pack[i].addr + stream.pack[i].offset);
+            size_t n = stream.pack[i].len - stream.pack[i].offset;
+            out.insert(out.end(), p, p + n);
+        }
+        finish(&stream);
+        return !out.empty();
     }
 
     bool snap::is_start()

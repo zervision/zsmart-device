@@ -7,6 +7,8 @@
 
 namespace ipc_mini::core {
 
+class IDevicePipeline;
+
 /**
  * Shared runtime injected into every protocol plugin (DIP / LoD).
  * Plugins talk to MediaSource + DetectionSource only — never HiSilicon SDK.
@@ -17,6 +19,11 @@ struct ProtocolContext {
     std::shared_ptr<media::DetectionSource> detection_source;
     std::size_t output_high_water_bytes{64 * 1024};
     std::size_t pending_frame_bytes_per_session{512 * 1024};
+    /**
+     * 设备管线（可选）：协议插件需要设备命令能力（抓拍/改编码参数）时使用；
+     * 生命周期由 Application 持有，插件 stop 时仍有效。
+     */
+    IDevicePipeline* device{nullptr};
 };
 
 /**

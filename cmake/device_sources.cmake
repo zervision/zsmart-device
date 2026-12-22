@@ -13,6 +13,7 @@ set(ZIPCG_DEVICE_CPP_SOURCES
     "${ZIPCG_DEVICE_ROOT}/dev_vi_gc8613_liner.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_vi_gc4023_liner.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_venc.cpp"
+    "${ZIPCG_DEVICE_ROOT}/dev_snap.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_aenc.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_aplay.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_chn.cpp"

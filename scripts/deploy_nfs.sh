@@ -21,7 +21,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-MEDIA_ROOT="${MEDIA_ROOT:-$ROOT/../zeroo-media-fusion}"
+MEDIA_ROOT="${MEDIA_ROOT:-$ROOT/../zmedia-fusion}"
 VERSION="$(date +%Y%m%d-%H%M%S)"
 DEVICE_BIN="$ROOT/build/zsmart-device"
 MEDIA_BIN="$MEDIA_ROOT/build/arm32/bin"
@@ -29,7 +29,7 @@ DO_STRIP=1
 
 # 板端实际加载的引擎库（modules/ 下其余模块如 rtmp/rtsp/http_play 云端才用）。
 LIBS=(libzms.so libznet.so libzbase.so)
-MODULES=(libzms_webrtc.so libzms_storage.so libzms_webapi.so)
+MODULES=(libzms_webrtc.so libzms_storage.so libzms_webapi.so libzms_onvif.so)
 
 usage() {
   sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'

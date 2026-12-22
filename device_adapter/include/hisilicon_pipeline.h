@@ -13,6 +13,7 @@
 
 namespace hisilicon::dev {
 class yolov8;
+class snap;
 }
 
 namespace ipc_mini::device_adapter {
@@ -64,6 +65,13 @@ public:
         std::shared_ptr<media::DetectionSource> source) override;
     core::DeviceApplyResult apply_config(
         const ipc_mini::config::RuntimeConfig& config) override;
+    int get_encoder_params(int channel_id, int stream_id,
+                           device::EncoderParams* out) const override;
+    int set_encoder_params(int channel_id, int stream_id,
+                           const device::EncoderParams& update,
+                           std::string* error) override;
+    bool snapshot_jpeg(int channel_id, int stream_id,
+                       std::vector<uint8_t>* out) override;
 
 private:
     void stream_lifecycle_worker();
@@ -94,6 +102,8 @@ private:
     bool sys_inited_{false};
     bool osd_inited_{false};
     bool svp_inited_{false};
+    std::mutex snap_mutex_;
+    std::shared_ptr<hisilicon::dev::snap> snap_;
 };
 
 } // namespace ipc_mini::device_adapter

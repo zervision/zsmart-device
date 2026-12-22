@@ -13,6 +13,7 @@
 #include "config/runtime_config.h"
 #include "config/config_apply.h"
 #include "device/device_factory.h"
+#include "transport/device_ops_plugin.h"
 #include "transport/media_fusion_feeder_plugin.h"
 #include "transport/media_fusion_bridge.h"
 #include "transport/media_fusion_engine.h"
@@ -419,6 +420,8 @@ int main(int argc, char** argv)
         feeder_owner->set_demand_mode(true);
     }
     app.add_protocol(std::move(feeder_owner));
+    /* 设备命令/事件通道：把编码参数修改/抓拍/检测事件挂给进程内 zms（ONVIF/GB28181 消费）。 */
+    app.add_protocol(std::make_unique<transport::DeviceOpsPlugin>());
 
     std::shared_ptr<transport::MediaFusionBridge> bridge;
     if (sig_cfg.enable) {
