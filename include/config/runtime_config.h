@@ -154,6 +154,15 @@ bool load_runtime_config(const std::string& config_directory,
                          ConfigDiagnostics* diagnostics = nullptr);
 
 /**
+ * 读取分层合并（advanced → profile → config → runtime_overrides）后的生效 JSON。
+ * runtime_overrides.json 只是相对基线的最小 diff，不能直接当完整配置返回；
+ * Web GET /api/config 等展示场景应使用本函数。
+ */
+bool load_effective_json(const std::string& config_directory,
+                         std::string& effective_json,
+                         std::string& error);
+
+/**
  * 按设备能力重新校验配置（启动拿到 pipeline 能力后调用）。
  * load_runtime_config 内部按通用能力校验；设备能力可能更严（分辨率/帧率/编码模式）。
  */

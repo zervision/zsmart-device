@@ -122,6 +122,23 @@ bool load_layered_json(const std::string& directory,
 
 } // namespace
 
+bool load_effective_json(const std::string& directory,
+                         std::string& effective_json, std::string& error)
+{
+    const std::string unified = path_join(directory, "config.json");
+    if (!file_is_regular(unified)) {
+        error = "未找到配置文件: " + unified;
+        return false;
+    }
+    RuntimeConfig config;
+    ConfigDiagnostics diag;
+    if (!load_layered_json(directory, unified, config, &diag, error)) {
+        return false;
+    }
+    effective_json = diag.effective_json;
+    return !effective_json.empty();
+}
+
 bool load_runtime_config(const std::string& directory,
                          RuntimeConfig& config, std::string& error,
                          ConfigDiagnostics* diagnostics)

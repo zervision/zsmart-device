@@ -79,6 +79,23 @@ ConfigApi::ConfigApi(std::string overrides_path, std::string config_dir,
 
 std::string ConfigApi::read_config() const
 {
+    /* 返回分层合并后的生效配置（advanced → profile → config → overrides）。
+     * runtime_overrides.json 只是相对基线的最小 diff，直接返回会让管理页
+     * 缺键（sensor 空、实时预览未启用等）。 */
+    if (!config_dir_.empty()) {
+        std::string effective;
+        std::string error;
+        if (ipc_mini::config::load_effective_json(config_dir_, effective, error) &&
+            !effective.empty()) {
+            return effective;
+        }
+        if (!error.empty()) {
+            zn_warn("[web] effective config load failed: %s", error.c_str());
+        }
+    }
+    if (!base_config_json_.empty()) {
+        return base_config_json_;
+    }
     std::ifstream in(config_path_, std::ios::binary);
     if (in) {
         std::ostringstream ss;
@@ -87,7 +104,7 @@ std::string ConfigApi::read_config() const
             return ss.str();
         }
     }
-    return base_config_json_.empty() ? "{}" : base_config_json_;
+    return "{}";
 }
 
 bool ConfigApi::write_config(const std::string& json, std::string& err) const
