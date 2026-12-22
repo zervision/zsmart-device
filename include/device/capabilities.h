@@ -28,6 +28,8 @@ struct DeviceCapabilities {
     bool has_npu{false};
     /** 是否支持 WDR 采集模式。 */
     bool has_wdr{false};
+    /** 是否支持运行期下发 AE 快门上限（isp 曝光属性可写）。 */
+    bool has_isp_ae_control{false};
     /** 支持的音频编码（G711U / G711A / AAC）。 */
     std::vector<std::string> audio_codecs;
 };
@@ -47,6 +49,7 @@ inline DeviceCapabilities generic_capabilities()
     caps.max_encode_streams = 2;
     caps.has_npu = true;
     caps.has_wdr = true;
+    caps.has_isp_ae_control = true;
     caps.audio_codecs = {"G711U", "G711A", "AAC"};
     return caps;
 }

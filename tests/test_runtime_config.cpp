@@ -13,6 +13,7 @@
  *   7. 旧字段兼容别名（record.file/dir、streams 扁平 encoder、顶层 osd）
  *   8. resolve_runtime_paths 相对/绝对路径解析
  */
+#include "config/derive_rules.h"
 #include "config/runtime_config.h"
 
 #include <cmath>
@@ -505,6 +506,16 @@ void test_device_capability_validation()
     CHECK(err.find("超过设备能力") != std::string::npos, "error names fps cap");
 }
 
+/* 派生规则：快门上限 = min(1/fps, 1/50s)。 */
+void test_derive_exposure_rule()
+{
+    CHECK(ipc_mini::config::max_exposure_us_for_fps(25) == 20000, "fps25 -> 1/50s cap");
+    CHECK(ipc_mini::config::max_exposure_us_for_fps(30) == 20000, "fps30 -> 1/50s cap");
+    CHECK(ipc_mini::config::max_exposure_us_for_fps(15) == 20000, "fps15 -> 1/50s cap wins over 1/15s");
+    CHECK(ipc_mini::config::max_exposure_us_for_fps(60) == 16666, "fps60 -> frame interval wins");
+    CHECK(ipc_mini::config::max_exposure_us_for_fps(0) == 20000, "fps0 -> safe fallback");
+}
+
 int main(void)
 {
     test_minimal_and_derived_defaults();
@@ -515,6 +526,7 @@ int main(void)
     test_events_parse();
     test_legacy_aliases_and_paths();
     test_device_capability_validation();
+    test_derive_exposure_rule();
 
     if (g_fail) {
         std::fprintf(stderr, "runtime_config: %d check(s) failed\n", g_fail);

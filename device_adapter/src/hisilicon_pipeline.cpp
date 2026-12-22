@@ -94,6 +94,7 @@ device::DeviceCapabilities HisiliconPipeline::capabilities() const
     caps.max_encode_streams = 2; /* main + sub（AI 流走独立推理通道） */
     caps.has_npu = true;         /* SVP/NPU：YOLOv8 */
     caps.has_wdr = options_.wdr_mode != 0;
+    caps.has_isp_ae_control = true;
     caps.audio_codecs = {"G711U", "AAC"};
     return caps;
 }

@@ -2,6 +2,8 @@
 #include "dev_aplay.h"
 #include "dev_log.h"
 #include "dev_scene_iq.h"
+#include "dev_vi_isp.h"
+#include "config/derive_rules.h"
 
 namespace hisilicon{namespace dev{
 
@@ -230,6 +232,22 @@ namespace hisilicon{namespace dev{
         // 下发厂商 IQ 参数并启动 scene_auto 动态调优（须在 venc chn0 创建之后，
         // static_venc 会操作 venc chn0；失败不阻断出流）。
         scene_iq::start(0);
+        /* 质量派生规则（core 的 config/derive_rules.h）：运动清晰优先的快门上限
+         * ≤ min(1/fps, 1/50s)。IQ ini 的 auto_exp_time_max 只是 sensor 基准，
+         * 最终上限以派生值为准（场景切换/换 sensor 都一致）。 */
+        {
+            const int32_t fps = main.frame_rate > 0 ? main.frame_rate : m_vi_ptr->fr();
+            const int max_us = ipc_mini::config::max_exposure_us_for_fps(fps);
+            auto vi_isp_ptr = std::dynamic_pointer_cast<vi_isp>(m_vi_ptr);
+            if(vi_isp_ptr && !vi_isp_ptr->set_ae_exp_time_max_us((uint32_t)max_us))
+            {
+                DEV_WRITE_LOG_WARN("apply derived exposure cap %dus failed, keep IQ default",max_us);
+            }
+            else if(vi_isp_ptr)
+            {
+                DEV_WRITE_LOG_INFO("exposure cap=%dus (fps=%d, motion-safe rule)",max_us,fps);
+            }
+        }
         return true;
     }
 

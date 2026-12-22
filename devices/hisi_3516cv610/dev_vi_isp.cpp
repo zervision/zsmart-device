@@ -637,6 +637,36 @@ namespace hisilicon{namespace dev{
         return true;
     }
 
+    bool vi_isp::set_ae_exp_time_max_us(uint32_t max_us)
+    {
+        if(max_us == 0)
+        {
+            DEV_WRITE_LOG_ERROR("set_ae_exp_time_max_us: max_us==0");
+            return false;
+        }
+        ot_vi_pipe vi_pipe = m_pipes[0];
+        ot_isp_exposure_attr attr;
+        memset(&attr,0,sizeof(attr));
+        td_s32 ret = ss_mpi_isp_get_exposure_attr(vi_pipe,&attr);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_isp_get_exposure_attr failed with %#x",ret);
+            return false;
+        }
+        attr.auto_attr.exp_time_range.max = max_us;
+        if(attr.auto_attr.exp_time_range.min > max_us)
+        {
+            attr.auto_attr.exp_time_range.min = 0;
+        }
+        ret = ss_mpi_isp_set_exposure_attr(vi_pipe,&attr);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_isp_set_exposure_attr failed with %#x",ret);
+            return false;
+        }
+        return true;
+    }
+
     ot_vi_pipe_attr& vi_isp::vi_pipe_attr()
     {
         return m_vi_pipe_attr;

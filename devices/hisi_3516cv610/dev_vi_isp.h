@@ -35,6 +35,8 @@ namespace hisilicon{namespace dev{
             int32_t wdr_mode();
 
             bool get_isp_exposure_info(isp_exposure_t* val);
+            /** 运行期下发 AE 曝光时间上限（微秒，写 auto_attr.exp_time_range.max）。 */
+            bool set_ae_exp_time_max_us(uint32_t max_us);
 
             ot_vi_pipe_attr& vi_pipe_attr();
             ot_vi_chn_attr vi_chn_attr();
