@@ -2,6 +2,7 @@
 
 #include "ai_stream_publisher.h"
 #include "dev_osd.h"
+#include "dev_vi_isp.h"
 #include "dev_scene_iq.h"
 #include "dev_selfcheck.h"
 #include "dev_svp.h"
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 
 namespace ipc_mini::device_adapter {
 namespace {
@@ -94,6 +96,41 @@ device::DeviceCapabilities HisiliconPipeline::capabilities() const
     caps.has_wdr = options_.wdr_mode != 0;
     caps.audio_codecs = {"G711U", "AAC"};
     return caps;
+}
+
+device::DeviceMetrics HisiliconPipeline::metrics() const
+{
+    device::DeviceMetrics m;
+    auto chn = hisilicon::dev::chn::get(options_.channel_id);
+    if (!chn) {
+        return m;
+    }
+    if (auto vi = std::dynamic_pointer_cast<hisilicon::dev::vi_isp>(
+            chn->video_input())) {
+        isp_exposure_t expo;
+        std::memset(&expo, 0, sizeof(expo));
+        if (vi->get_isp_exposure_info(&expo)) {
+            m.exp_time_us = static_cast<int64_t>(expo.exp_time);
+            m.gain_x1024 = expo.again;
+            m.iso = static_cast<int>(expo.iso);
+            m.exposure_is_max = expo.is_max_exposure != 0;
+        }
+    }
+    for (int sid = 0; sid < 2; ++sid) {
+        hisilicon::dev::venc_run_stats st;
+        if (!chn->query_encoder_stats(sid, &st)) {
+            continue;
+        }
+        device::StreamMetrics sm;
+        sm.stream_id = sid;
+        sm.mean_qp = st.mean_qp;
+        sm.discard_pics = st.discard_pics;
+        sm.frame_bytes = encoded_channel_ ? encoded_channel_->last_frame_bytes(sid)
+                                          : st.pic_bytes;
+        sm.fps_actual = encoded_channel_ ? encoded_channel_->sample_fps(sid) : 0;
+        m.streams.push_back(sm);
+    }
+    return m;
 }
 
 bool HisiliconPipeline::start(const std::shared_ptr<media::MediaSource>& source)

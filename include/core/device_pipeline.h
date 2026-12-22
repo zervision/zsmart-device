@@ -2,6 +2,7 @@
 
 #include "config/runtime_config.h"
 #include "device/capabilities.h"
+#include "device/telemetry.h"
 #include "media/detection_source.h"
 #include "media/media_source.h"
 #include <cstddef>
@@ -41,6 +42,15 @@ public:
     virtual device::DeviceCapabilities capabilities() const
     {
         return device::generic_capabilities();
+    }
+
+    /**
+     * 运行期遥测：曝光/增益/QP/每帧字节/帧率。默认返回空（零值）。
+     * 只读快照，允许从任意线程低频调用（不要放进帧回调高频路径）。
+     */
+    virtual device::DeviceMetrics metrics() const
+    {
+        return device::DeviceMetrics{};
     }
 
     virtual bool start(const std::shared_ptr<media::MediaSource>& source) = 0;

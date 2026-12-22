@@ -320,6 +320,24 @@ namespace hisilicon{namespace dev{
         return success;
     }
 
+    bool chn::query_encoder_stats(int32_t stream_id,venc_run_stats* out) const
+    {
+        std::shared_ptr<venc> v = nullptr;
+        if(stream_id == MAIN_STREAM_ID)
+        {
+            v = m_venc_main_ptr;
+        }
+        else if(stream_id == SUB_STREAM_ID)
+        {
+            v = m_venc_sub_ptr;
+        }
+        if(!v || !v->running())
+        {
+            return false;
+        }
+        return v->query_stats(out);
+    }
+
     bool chn::set_encoder_rc(int32_t stream_id,int32_t bitrate_kbps,int32_t fps)
     {
         if(!m_is_start)

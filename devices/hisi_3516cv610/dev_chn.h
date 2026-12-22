@@ -56,6 +56,8 @@ namespace hisilicon{namespace dev{
             bool set_sub_stream_enabled(bool enable);
             /** 在线修改码率/帧率（main=0, sub=1），不停流。 */
             bool set_encoder_rc(int32_t stream_id,int32_t bitrate_kbps,int32_t fps);
+            /** 查询指定码流编码器运行期统计（main=0, sub=1）。 */
+            bool query_encoder_stats(int32_t stream_id,venc_run_stats* out) const;
             /** 在线重建时间 OSD（main=0, sub=1），不停流。 */
             bool set_time_osd(int32_t stream_id,const time_osd_options& osd);
             std::shared_ptr<vi> video_input() const;

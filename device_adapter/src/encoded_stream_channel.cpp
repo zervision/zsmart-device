@@ -200,10 +200,53 @@ void EncodedStreamChannel::on_stream_come(ipc_mini::util::stream_obj_ptr sobj,
         }
     }
 
+    if (frame_view.type == media::MediaType::Video &&
+        frame_view.stream_id >= 0 && frame_view.stream_id < kMaxTrackedStreams) {
+        uint32_t total = 0;
+        for (const auto& c : frame_view.chunks) {
+            total += static_cast<uint32_t>(c.size);
+        }
+        auto& c = counters_[frame_view.stream_id];
+        c.frames.fetch_add(1, std::memory_order_relaxed);
+        c.last_bytes.store(total, std::memory_order_relaxed);
+        c.last_pts_ms.store(frame_view.pts_ms, std::memory_order_relaxed);
+    }
+
     auto frame = copy_encoded_frame(frame_view);
     if (frame) {
         media_source_->publish(std::move(frame));
     }
+}
+
+int EncodedStreamChannel::last_frame_bytes(int stream_id) const
+{
+    if (stream_id < 0 || stream_id >= kMaxTrackedStreams) {
+        return 0;
+    }
+    return static_cast<int>(counters_[stream_id].last_bytes.load(
+        std::memory_order_relaxed));
+}
+
+int EncodedStreamChannel::sample_fps(int stream_id) const
+{
+    if (stream_id < 0 || stream_id >= kMaxTrackedStreams) {
+        return 0;
+    }
+    const auto& c = counters_[stream_id];
+    const uint64_t frames = c.frames.load(std::memory_order_relaxed);
+    const int64_t pts = c.last_pts_ms.load(std::memory_order_relaxed);
+    const uint64_t prev_frames = sample_prev_frames_[stream_id];
+    const int64_t prev_pts = sample_prev_pts_ms_[stream_id];
+    sample_prev_frames_[stream_id] = frames;
+    sample_prev_pts_ms_[stream_id] = pts;
+    if (frames <= prev_frames || pts <= prev_pts) {
+        return 0;
+    }
+    const double seconds = static_cast<double>(pts - prev_pts) / 1000.0;
+    if (seconds <= 0.0) {
+        return 0;
+    }
+    return static_cast<int>((static_cast<double>(frames - prev_frames)) / seconds + 0.5);
 }
 
 void EncodedStreamChannel::on_stream_error(ipc_mini::util::stream_obj_ptr, int32_t)

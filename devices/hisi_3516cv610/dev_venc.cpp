@@ -172,6 +172,24 @@ namespace hisilicon{namespace dev{
         return true;
     }
 
+    bool venc::query_stats(venc_run_stats* out) const
+    {
+        if(!out || !m_running || m_venc_chn < 0)
+        {
+            return false;
+        }
+        ot_venc_chn_status st;
+        memset(&st,0,sizeof(st));
+        if(ss_mpi_venc_query_status(m_venc_chn,&st) != TD_SUCCESS)
+        {
+            return false;
+        }
+        out->discard_pics = (int32_t)st.discard_pics;
+        out->mean_qp = (int32_t)st.stream_info.mean_qp;
+        out->pic_bytes = (int32_t)st.stream_info.pic_bytes;
+        return true;
+    }
+
     bool venc::enable_debreath_effect(bool enable,int32_t strength0,int32_t strength1)
     {
         td_s32 ret = 0;

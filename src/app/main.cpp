@@ -517,9 +517,41 @@ int main(int argc, char** argv)
     WebAdmin web_admin =
         start_web_admin(config_dir, wcfg, diag.effective_json, std::move(apply_hooks));
 
+    /* 运行期遥测采样（每 5s）：曝光/增益/QP/每帧字节/实测帧率。
+     * 调画质（运动模糊/码率）与跨机型对比时看这行，级别 debug。 */
+    std::thread metrics_thread([dev = app.device()] {
+        std::unique_lock<std::mutex> lock(g_shutdown_mutex);
+        while (!g_shutdown_requested.load()) {
+            if (g_shutdown_cv.wait_for(lock, std::chrono::seconds(5),
+                                       [] { return g_shutdown_requested.load(); })) {
+                break;
+            }
+            lock.unlock();
+            if (dev) {
+                const auto m = dev->metrics();
+                std::string streams;
+                for (const auto& s : m.streams) {
+                    streams += " stream" + std::to_string(s.stream_id) + "=" +
+                        std::to_string(s.fps_actual) + "fps/" +
+                        std::to_string(s.frame_bytes) + "B/qp" +
+                        std::to_string(s.mean_qp);
+                    if (s.discard_pics > 0) {
+                        streams += "/drop" + std::to_string(s.discard_pics);
+                    }
+                }
+                zn_debug("[zsmart] metrics: exp=%lldus gain=%d iso=%d exp_max=%d%s",
+                         static_cast<long long>(m.exp_time_us), m.gain_x1024,
+                         m.iso, m.exposure_is_max ? 1 : 0, streams.c_str());
+            }
+            lock.lock();
+        }
+    });
     {
         std::unique_lock<std::mutex> lock(g_shutdown_mutex);
         g_shutdown_cv.wait(lock, [] { return g_shutdown_requested.load(); });
+    }
+    if (metrics_thread.joinable()) {
+        metrics_thread.join();
     }
 
     std::printf("[zsmart] stopping...\n");

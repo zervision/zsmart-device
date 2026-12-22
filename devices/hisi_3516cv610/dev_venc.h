@@ -12,6 +12,14 @@ namespace hisilicon{namespace dev{
     class venc;
     typedef std::shared_ptr<venc> venc_ptr;
 
+    /** 编码器运行期统计（厂商无关字段，由 venc 适配层按 payload type 取）。 */
+    struct venc_run_stats
+    {
+        int32_t mean_qp{-1};
+        int32_t pic_bytes{0};
+        int32_t discard_pics{0};
+    };
+
     class venc
         :public ipc_mini::util::stream_obj
         ,public ipc_mini::util::stream_post
@@ -46,6 +54,9 @@ namespace hisilicon{namespace dev{
 
             /** 在线更新码率/帧率（H264/H265 CBR/AVBR），不停流。fps<=0 表示不改。 */
             bool update_rc(int32_t bitrate_kbps,int32_t fps);
+
+            /** 查询编码器运行期统计（平均 QP / 最近帧字节 / 丢帧）。 */
+            bool query_stats(venc_run_stats* out) const;
 
             bool enable_debreath_effect(bool enable,int32_t strength0,int32_t strength1);
             bool enable_intra_refresh(bool enable,int32_t mode,int32_t refresh_num,int32_t request_i_qp);
