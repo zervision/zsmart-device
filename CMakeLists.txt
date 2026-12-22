@@ -239,6 +239,7 @@ add_executable(zsmart-device
     device_adapter/src/ai_stream_publisher.cpp
     device_adapter/src/encoded_frame.cpp
     device_adapter/src/encoded_stream_channel.cpp
+    device_adapter/src/device_factory.cpp
     device_adapter/src/hisilicon_pipeline.cpp
     ${ZIPCG_DEVICE_CPP_SOURCES}
     ${ZIPCG_SENSOR_C_SOURCES}

@@ -12,7 +12,7 @@
 #include "core/resource_profile.h"
 #include "config/runtime_config.h"
 #include "config/config_apply.h"
-#include "hisilicon_pipeline.h"
+#include "device/device_factory.h"
 #include "transport/media_fusion_feeder_plugin.h"
 #include "transport/media_fusion_bridge.h"
 #include "transport/media_fusion_engine.h"
@@ -138,13 +138,6 @@ std::string find_config_directory(int argc, char** argv, const char* argv0)
         return beside_exe;
     }
     return "/opt/zsmart/etc";
-}
-
-/** 把 RuntimeConfig 中与设备管线相关的字段映射到 HisiliconPipelineOptions。 */
-void apply_runtime_config(const ipc_mini::config::RuntimeConfig& config,
-                          ipc_mini::device_adapter::HisiliconPipelineOptions& device)
-{
-    device = ipc_mini::device_adapter::hisilicon_options_from_runtime_config(config);
 }
 
 /**
@@ -340,21 +333,11 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "[zsmart] config warning: %s\n", warning.c_str());
     }
 
-    device_adapter::HisiliconPipelineOptions device{};
-    apply_runtime_config(runtime_config, device);
-
-    const std::string font_path = install_root + "/fonts/DejaVuSans.ttf";
-    if (path_is_file(font_path)) {
-        device.font_path = font_path;
-    }
-
-    /* IQ 参数：etc/iq/<sensor_name>/（厂商 PQ 参数，缺失时回退 ISP 默认）。 */
-    {
-        const std::string iq_dir = config_dir + "/iq/" + device.sensor_name;
-        if (path_is_dir(iq_dir)) {
-            device.iq_dir = iq_dir;
-        }
-    }
+    /* 设备管线：由工厂按当前构建的适配器创建，main 不直接依赖任何 SoC 头文件。
+     * 字体/IQ 参数等厂商私有资产由适配器按 config_dir/install_root 自行解析。 */
+    device::DevicePipelineOptions device_opts;
+    device_opts.config_dir = config_dir;
+    device_opts.install_root = install_root;
 
     std::printf("[zsmart] config_dir=%s install_root=%s\n", config_dir.c_str(),
                 install_root.c_str());
@@ -376,9 +359,13 @@ int main(int argc, char** argv)
 
     core::ApplicationOptions app_opts;
     app_opts.profile = core::ResourceProfile::hisi_32mb();
-    app_opts.channel_id = device.channel_id;
+    app_opts.channel_id = device_opts.channel_id;
 
-    auto pipeline = std::make_unique<device_adapter::HisiliconPipeline>(device);
+    auto pipeline = device::create_device_pipeline(runtime_config, device_opts);
+    if (!pipeline) {
+        std::fprintf(stderr, "[zsmart] no device pipeline adapter available\n");
+        return 1;
+    }
     /* 设备能力校验：load_runtime_config 只按通用能力校验，这里按实际适配器能力再查一遍
      * （分辨率/帧率/编码模式上限），不满足就 fail fast，而不是启动后出流失败。 */
     {
