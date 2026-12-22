@@ -29,7 +29,7 @@ DO_STRIP=1
 
 # 板端实际加载的引擎库（modules/ 下其余模块如 rtmp/rtsp/http_play 云端才用）。
 LIBS=(libzms.so libznet.so libzbase.so)
-MODULES=(libzms_webrtc.so libzms_storage.so libzms_webapi.so libzms_onvif.so)
+MODULES=(libzms_webrtc.so libzms_storage.so libzms_webapi.so libzms_onvif.so libzms_gb28181.so)
 
 usage() {
   sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
