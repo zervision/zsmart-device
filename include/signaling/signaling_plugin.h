@@ -7,6 +7,7 @@
 #include <zsignal/zsignal.h>
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -76,6 +77,9 @@ private:
 
     zsig_client* client_{nullptr};
     ipc_mini::core::ProtocolContext context_{};
+    /* 最近一次 TURN 临时凭证的接收时间；p2p.request 时若临近过期会主动刷新。 */
+    bool has_turn_creds_{false};
+    std::chrono::steady_clock::time_point turn_creds_at_{};
     uint64_t detect_sub_{0};
     std::atomic<bool> running_{false};
     std::atomic<int> ai_subscribed_{0};

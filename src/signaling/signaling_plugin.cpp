@@ -83,6 +83,8 @@ void SignalingPlugin::cb_turn_credentials(void* user, const char* username, cons
             realm ? realm : "", ttl);
     if (self && self->turn_handler_ && username && password) {
         self->turn_handler_(username, password);
+        self->has_turn_creds_ = true;
+        self->turn_creds_at_ = std::chrono::steady_clock::now();
     }
 }
 
@@ -110,6 +112,20 @@ void SignalingPlugin::cb_p2p_request(void* user, const char* stream, const char*
         return;
     }
     zn_info("[signaling] p2p.request stream=%s peer=%s", stream, peer);
+    /* P2P 会话建连要用 TURN 临时凭证 gather relay 候选。长连设备凭证可能快过期
+     * （ttl 3600s），这里提前刷新（30 分钟前）供本次/下次 P2P 使用；立即发请求，
+     * 不等回复再开 P2P，避免阻塞建连。 */
+    if (self->client_) {
+        const auto now = std::chrono::steady_clock::now();
+        const bool stale =
+            !self->has_turn_creds_ ||
+            now - self->turn_creds_at_ > std::chrono::minutes(30);
+        if (stale) {
+            zn_info("[signaling] p2p.request refresh turn.credentials (stale=%d)",
+                    self->has_turn_creds_ ? 1 : 0);
+            (void)zsig_client_request_turn_credentials(self->client_);
+        }
+    }
     self->bridge_->p2p_request(stream, peer);
 }
 
