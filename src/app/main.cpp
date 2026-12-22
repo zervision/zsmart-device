@@ -378,9 +378,24 @@ int main(int argc, char** argv)
     app_opts.profile = core::ResourceProfile::hisi_32mb();
     app_opts.channel_id = device.channel_id;
 
-    core::Application app(
-        std::move(app_opts),
-        std::make_unique<device_adapter::HisiliconPipeline>(device));
+    auto pipeline = std::make_unique<device_adapter::HisiliconPipeline>(device);
+    /* 设备能力校验：load_runtime_config 只按通用能力校验，这里按实际适配器能力再查一遍
+     * （分辨率/帧率/编码模式上限），不满足就 fail fast，而不是启动后出流失败。 */
+    {
+        const auto caps = pipeline->capabilities();
+        std::string cap_error;
+        if (!config::validate_for_device(runtime_config, caps, cap_error)) {
+            std::fprintf(stderr, "[zsmart] device capability error: %s\n",
+                         cap_error.c_str());
+            return 1;
+        }
+        std::printf("[zsmart] device driver=%s caps=%dx%d@%d modes=%zu npu=%d wdr=%d\n",
+                    caps.driver.c_str(), caps.max_width, caps.max_height,
+                    caps.max_fps, caps.encoder_modes.size(),
+                    caps.has_npu ? 1 : 0, caps.has_wdr ? 1 : 0);
+    }
+
+    core::Application app(std::move(app_opts), std::move(pipeline));
 
     /* 进程内媒体引擎：SoC→MediaSource→zms 入站→引擎内置 WHIP 推到云端。
      * 把 zeroo-media-fusion 当同进程库集成，去掉 RTP-PS 本地回路与独立进程。 */

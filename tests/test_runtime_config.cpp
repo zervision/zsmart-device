@@ -460,6 +460,51 @@ static void test_legacy_aliases_and_paths(void)
     CHECK(cfg.record.directory == "/opt/zsmart/relative_rec", "trailing slash root handled");
 }
 
+/* 设备能力校验：同一份配置在窄能力设备上被拒（validate_for_device）。 */
+void test_device_capability_validation()
+{
+    ipc_mini::config::RuntimeConfig cfg;
+    cfg.sensor.name = "S";
+    cfg.sensor.width = 2560;
+    cfg.sensor.height = 1440;
+    cfg.sensor.fps = 30;
+    cfg.streams.main.enable = true;
+    cfg.streams.main.mode = "H264_AVBR";
+    cfg.streams.main.width = 1920;
+    cfg.streams.main.height = 1080;
+    cfg.streams.main.fps = 25;
+    cfg.streams.main.bitrate_kbps = 4096;
+    cfg.streams.sub.enable = false;
+    cfg.streams.ai.enable = false;
+    std::string err;
+
+    /* 通用能力下通过（与 load 阶段一致） */
+    CHECK(ipc_mini::config::validate_for_device(cfg, ipc_mini::device::generic_capabilities(), err),
+          "generic caps accept 1080p25 AVBR");
+    CHECK(err.empty(), "no error on generic pass");
+
+    /* 窄能力：不支持 AVBR */
+    ipc_mini::device::DeviceCapabilities caps = ipc_mini::device::generic_capabilities();
+    caps.driver = "test-soc";
+    caps.encoder_modes = {"H264_CBR"};
+    CHECK(!ipc_mini::config::validate_for_device(cfg, caps, err), "narrow caps reject AVBR");
+    CHECK(err.find("不支持") != std::string::npos && err.find("H264_AVBR") != std::string::npos,
+          "error names rejected mode");
+
+    /* 窄能力：分辨率超限 */
+    caps = ipc_mini::device::generic_capabilities();
+    caps.max_width = 1280;
+    caps.max_height = 720;
+    CHECK(!ipc_mini::config::validate_for_device(cfg, caps, err), "narrow caps reject 1080p");
+    CHECK(err.find("超过设备能力") != std::string::npos, "error names resolution cap");
+
+    /* 窄能力：帧率超限 */
+    caps = ipc_mini::device::generic_capabilities();
+    caps.max_fps = 15;
+    CHECK(!ipc_mini::config::validate_for_device(cfg, caps, err), "narrow caps reject 25fps");
+    CHECK(err.find("超过设备能力") != std::string::npos, "error names fps cap");
+}
+
 int main(void)
 {
     test_minimal_and_derived_defaults();
@@ -469,6 +514,7 @@ int main(void)
     test_validation_failures();
     test_events_parse();
     test_legacy_aliases_and_paths();
+    test_device_capability_validation();
 
     if (g_fail) {
         std::fprintf(stderr, "runtime_config: %d check(s) failed\n", g_fail);

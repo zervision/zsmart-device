@@ -52,6 +52,7 @@ public:
     explicit HisiliconPipeline(HisiliconPipelineOptions options);
     ~HisiliconPipeline() override;
 
+    device::DeviceCapabilities capabilities() const override;
     bool start(const std::shared_ptr<media::MediaSource>& source) override;
     void stop() override;
     bool request_keyframe(int channel_id, int stream_id) override;

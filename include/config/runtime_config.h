@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/stream_config.h"
+#include "device/capabilities.h"
 #include "event/rules.h"
 
 #include <cstdint>
@@ -151,6 +152,14 @@ bool load_runtime_config(const std::string& config_directory,
                          RuntimeConfig& config,
                          std::string& error,
                          ConfigDiagnostics* diagnostics = nullptr);
+
+/**
+ * 按设备能力重新校验配置（启动拿到 pipeline 能力后调用）。
+ * load_runtime_config 内部按通用能力校验；设备能力可能更严（分辨率/帧率/编码模式）。
+ */
+bool validate_for_device(const RuntimeConfig& config,
+                         const device::DeviceCapabilities& caps,
+                         std::string& error);
 
 /** 把 ai.model / ai.acl / record.directory / web.www 的相对路径解析到安装根目录。 */
 void resolve_runtime_paths(RuntimeConfig& config,

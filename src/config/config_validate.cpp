@@ -4,15 +4,73 @@
  */
 #include "config/config_internal.h"
 
+#include "device/capabilities.h"
+
 #include <string>
 
 namespace ipc_mini::config {
 namespace detail {
+namespace {
+
+bool mode_supported(const device::DeviceCapabilities& caps,
+                    const std::string& mode)
+{
+    for (const auto& m : caps.encoder_modes) {
+        if (m == mode) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string join_modes(const std::vector<std::string>& modes)
+{
+    std::string out;
+    for (std::size_t i = 0; i < modes.size(); ++i) {
+        if (i > 0) {
+            out += " / ";
+        }
+        out += modes[i];
+    }
+    return out;
+}
+
+bool check_stream_caps(const device::DeviceCapabilities& caps,
+                       const char* stream_name,
+                       const EncodedStreamConfig& st, std::string& error)
+{
+    if (!mode_supported(caps, st.mode)) {
+        error = std::string("streams.") + stream_name + ".encoder.mode=\"" +
+                st.mode + "\" 不支持（设备能力），可选：" + join_modes(caps.encoder_modes);
+        return false;
+    }
+    if (st.width > caps.max_width || st.height > caps.max_height) {
+        error = std::string("streams.") + stream_name + ".encoder 分辨率 " +
+                std::to_string(st.width) + "x" + std::to_string(st.height) +
+                " 超过设备能力 " + std::to_string(caps.max_width) + "x" +
+                std::to_string(caps.max_height);
+        return false;
+    }
+    if (st.fps > caps.max_fps) {
+        error = std::string("streams.") + stream_name + ".encoder.fps=" +
+                std::to_string(st.fps) + " 超过设备能力 " +
+                std::to_string(caps.max_fps);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
 
 /* ── 校验 ──────────────────────────────────────────────────────────────── */
 
-bool validate_config(const RuntimeConfig& config, std::string& error)
+bool validate_config(const RuntimeConfig& config, std::string& error,
+                     const device::DeviceCapabilities* device_caps)
 {
+    /* 无能力声明时按通用保守能力校验（host 单测/未声明适配器保持旧行为） */
+    const device::DeviceCapabilities caps =
+        device_caps ? *device_caps : device::generic_capabilities();
+
     const auto& sensor = config.sensor;
     if (sensor.name.empty()) {
         error = "sensor.name 不能为空";
@@ -31,14 +89,12 @@ bool validate_config(const RuntimeConfig& config, std::string& error)
         error = "streams.main.enable 必须为 true（主码流是必选流）";
         return false;
     }
-    if (!supported_encoder_mode(main.mode)) {
-        error = "streams.main.encoder.mode=\"" + main.mode +
-                "\" 不支持，可选：H264_CBR / H264_AVBR / H265_CBR / H265_AVBR";
-        return false;
-    }
     if (!positive(main.width) || !positive(main.height) ||
         !positive(main.fps) || !positive(main.bitrate_kbps)) {
         error = "streams.main.encoder 的 width/height/fps/bitrate_kbps 必须为正整数";
+        return false;
+    }
+    if (!check_stream_caps(caps, "main", main, error)) {
         return false;
     }
     if (main.width > sensor.width || main.height > sensor.height) {
@@ -53,14 +109,16 @@ bool validate_config(const RuntimeConfig& config, std::string& error)
         return false;
     }
     if (sub.enable) {
-        if (!supported_encoder_mode(sub.mode)) {
-            error = "streams.sub.encoder.mode=\"" + sub.mode +
-                    "\" 不支持，可选：inherit / H264_CBR / H264_AVBR / H265_CBR / H265_AVBR";
+        if (sub.mode == "inherit") {
+            error = "streams.sub.encoder.mode=inherit 应在归一化阶段解析，不应到达校验";
             return false;
         }
         if (!positive(sub.width) || !positive(sub.height) ||
             !positive(sub.fps) || !positive(sub.bitrate_kbps)) {
             error = "streams.sub.encoder 的 width/height/fps/bitrate_kbps 必须为正整数";
+            return false;
+        }
+        if (!check_stream_caps(caps, "sub", sub, error)) {
             return false;
         }
         if (sub.width > sensor.width || sub.height > sensor.height) {
@@ -258,4 +316,12 @@ void apply_inherit_modes(StreamsConfig& streams)
 }
 
 } // namespace detail
+
+bool validate_for_device(const RuntimeConfig& config,
+                         const device::DeviceCapabilities& caps,
+                         std::string& error)
+{
+    return detail::validate_config(config, error, &caps);
+}
+
 } // namespace ipc_mini::config

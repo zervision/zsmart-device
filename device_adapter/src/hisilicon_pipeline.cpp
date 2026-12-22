@@ -81,6 +81,21 @@ HisiliconPipeline::~HisiliconPipeline()
     stop();
 }
 
+device::DeviceCapabilities HisiliconPipeline::capabilities() const
+{
+    device::DeviceCapabilities caps;
+    caps.driver = "hisilicon";
+    caps.encoder_modes = {"H264_CBR", "H264_AVBR", "H265_CBR", "H265_AVBR"};
+    caps.max_width = options_.sensor_width;
+    caps.max_height = options_.sensor_height;
+    caps.max_fps = options_.sensor_fps;
+    caps.max_encode_streams = 2; /* main + sub（AI 流走独立推理通道） */
+    caps.has_npu = true;         /* SVP/NPU：YOLOv8 */
+    caps.has_wdr = options_.wdr_mode != 0;
+    caps.audio_codecs = {"G711U", "AAC"};
+    return caps;
+}
+
 bool HisiliconPipeline::start(const std::shared_ptr<media::MediaSource>& source)
 {
     if (running_ || !source) {

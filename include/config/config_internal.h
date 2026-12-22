@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/runtime_config.h"
+#include "device/capabilities.h"
 
 #include <json/json.h>
 
@@ -59,7 +60,8 @@ void collect_placeholder_warnings(const Json::Value& node, const std::string& pa
                                   std::vector<std::string>& warnings);
 
 /* —— 语义校验（config_validate.cpp）—— */
-bool validate_config(const RuntimeConfig& config, std::string& error);
+bool validate_config(const RuntimeConfig& config, std::string& error,
+                     const device::DeviceCapabilities* device_caps = nullptr);
 void apply_inherit_modes(StreamsConfig& streams);
 
 /* —— 旧版多文件配置回退（config_legacy.cpp）—— */

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/runtime_config.h"
+#include "device/capabilities.h"
 #include "media/detection_source.h"
 #include "media/media_source.h"
 #include <cstddef>
@@ -32,6 +33,15 @@ struct DeviceApplyResult {
 class IDevicePipeline {
 public:
     virtual ~IDevicePipeline() = default;
+
+    /**
+     * 能力声明：核心据此做配置校验与能力查询。
+     * 默认返回通用保守能力（适配器没声明时保持旧行为）。
+     */
+    virtual device::DeviceCapabilities capabilities() const
+    {
+        return device::generic_capabilities();
+    }
 
     virtual bool start(const std::shared_ptr<media::MediaSource>& source) = 0;
     virtual void stop() = 0;
