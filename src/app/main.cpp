@@ -30,6 +30,7 @@
 #include <dlfcn.h>
 #include <json/json.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <condition_variable>
@@ -465,6 +466,23 @@ int main(int argc, char** argv)
     }
     std::printf("[zsmart] start ok — running\n");
     std::fflush(stdout);
+
+    /* 关键帧闭环：收到 PLI（观看端丢包/加入）→ 编码器动态 IDR，不回放旧 GOP。
+     * 对齐 ipc-mini（KVS disable_twcc=true）：不做发送侧带宽估计，不把
+     * TWCC/GCC 的建议码率写回编码器（这条闭环之前会把主码流打到 300kbps）。 */
+    if (app.device() && feed_cfg.stream_id >= 0) {
+        const std::string cb_app = feed_cfg.app;
+        const std::string cb_stream = feed_cfg.stream;
+        transport::MediaFusionEngine::MediaCallbacks mc;
+        mc.on_keyframe_request = [feeder, cb_app, cb_stream](const std::string& app,
+                                                             const std::string& stream) {
+            if (feeder && app == cb_app && stream == cb_stream) {
+                feeder->request_keyframe();
+                zn_debug("[zsmart] PLI -> encoder IDR stream=%s", stream.c_str());
+            }
+        };
+        transport::MediaFusionEngine::instance().set_media_callbacks(std::move(mc));
+    }
 
     /* 本地录像：页面 record.enable 时常驻喂流并起录制任务（引擎 HTTP 控制）。 */
     record::RecordController recorder;

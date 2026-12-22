@@ -278,6 +278,56 @@ void MediaFusionEngine::set_p2p_callbacks(P2PCallbacks cbs)
     }
 }
 
+void MediaFusionEngine::media_cb_target_bitrate(void* user, const char* app, const char* stream,
+                                                uint32_t bps)
+{
+    auto* self = static_cast<MediaFusionEngine*>(user);
+    if (!self || !app || !stream) {
+        return;
+    }
+    std::function<void(const std::string&, const std::string&, uint32_t)> fn;
+    {
+        std::lock_guard<std::mutex> lk(self->media_mtx_);
+        fn = self->media_cbs_.on_target_bitrate;
+    }
+    if (fn) {
+        fn(app, stream, bps);
+    }
+}
+
+void MediaFusionEngine::media_cb_keyframe_request(void* user, const char* app, const char* stream)
+{
+    auto* self = static_cast<MediaFusionEngine*>(user);
+    if (!self || !app || !stream) {
+        return;
+    }
+    std::function<void(const std::string&, const std::string&)> fn;
+    {
+        std::lock_guard<std::mutex> lk(self->media_mtx_);
+        fn = self->media_cbs_.on_keyframe_request;
+    }
+    if (fn) {
+        fn(app, stream);
+    }
+}
+
+void MediaFusionEngine::set_media_callbacks(MediaCallbacks cbs)
+{
+    zms_webrtc_media_cbs zcbs{};
+    {
+        std::lock_guard<std::mutex> lk(media_mtx_);
+        media_cbs_ = std::move(cbs);
+        zcbs.user = this;
+        if (media_cbs_.on_target_bitrate) {
+            zcbs.on_target_bitrate = &MediaFusionEngine::media_cb_target_bitrate;
+        }
+        if (media_cbs_.on_keyframe_request) {
+            zcbs.on_keyframe_request = &MediaFusionEngine::media_cb_keyframe_request;
+        }
+    }
+    zms_webrtc_server_set_media_cbs(&zcbs);
+}
+
 bool MediaFusionEngine::p2p_open(const std::string& app, const std::string& stream,
                                  const std::string& peer)
 {

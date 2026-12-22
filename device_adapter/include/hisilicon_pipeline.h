@@ -70,6 +70,8 @@ public:
     int set_encoder_params(int channel_id, int stream_id,
                            const device::EncoderParams& update,
                            std::string* error) override;
+    bool set_stream_bitrate(int channel_id, int stream_id,
+                            int bitrate_kbps) override;
     bool snapshot_jpeg(int channel_id, int stream_id,
                        std::vector<uint8_t>* out) override;
 
