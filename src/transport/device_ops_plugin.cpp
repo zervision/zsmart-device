@@ -49,6 +49,7 @@ bool DeviceOpsPlugin::start(const ipc_mini::core::ProtocolContext& context)
     ops.snapshot = &DeviceOpsPlugin::cb_snapshot;
     ops.reboot = &DeviceOpsPlugin::cb_reboot;
     ops.ptz = &DeviceOpsPlugin::cb_ptz;
+    ops.audio_out = &DeviceOpsPlugin::cb_audio_out;
     if (zms_device_ops_register(&ops) != 0) {
         zn_warn("[device-ops] register failed");
         return false;
@@ -229,6 +230,66 @@ void DeviceOpsPlugin::on_detection(const ipc_mini::media::DetectionResult& resul
     last_type_ = type;
     last_state_ = 1;
     last_pub_ = now;
+}
+
+
+namespace {
+
+/* G.711 A-law → linear → µ-law（设备扬声器只吃 G711U）。 */
+int alaw2linear(uint8_t a)
+{
+    int t, seg;
+
+    a ^= 0x55;
+    t = (a & 0x0f) << 4;
+    seg = (a & 0x70) >> 4;
+    if (seg == 0) {
+        t += 8;
+    } else if (seg == 1) {
+        t += 0x108;
+    } else {
+        t += 0x108;
+        t <<= seg - 1;
+    }
+    return (a & 0x80) ? t : -t;
+}
+
+uint8_t linear2ulaw(int pcm)
+{
+    int sign = pcm < 0 ? 1 : 0;
+    int mag = sign ? -pcm : pcm;
+    int exponent = 7;
+    int mantissa;
+
+    if (mag > 32635) {
+        mag = 32635;
+    }
+    mag += 0x84;
+    for (int mask = 0x4000; (mag & mask) == 0 && exponent > 0; mask >>= 1, --exponent) {
+    }
+    mantissa = (mag >> (exponent + 3)) & 0x0f;
+    return (uint8_t)~((sign << 7) | (exponent << 4) | mantissa);
+}
+
+} // namespace
+
+int DeviceOpsPlugin::cb_audio_out(void* user, const char* stream, const char* codec,
+                                  const uint8_t* data, size_t len)
+{
+    auto* self = static_cast<DeviceOpsPlugin*>(user);
+
+    (void)stream;
+    if (!self || !self->device_ || !data || len == 0) {
+        return -1;
+    }
+    if (codec && (std::strcmp(codec, "G711A") == 0 || std::strcmp(codec, "PCMA") == 0)) {
+        std::vector<uint8_t> ulaw(len);
+        for (size_t i = 0; i < len; ++i) {
+            ulaw[i] = linear2ulaw(alaw2linear(data[i]));
+        }
+        return self->device_->play_g711u(ulaw.data(), ulaw.size()) ? 0 : -1;
+    }
+    return self->device_->play_g711u(data, len) ? 0 : -1;
 }
 
 } // namespace zsmart::transport

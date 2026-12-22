@@ -36,6 +36,8 @@ private:
     static int cb_snapshot(void* user, const char* stream, uint8_t** buf, size_t* len);
     static int cb_reboot(void* user);
     static int cb_ptz(void* user, const char* stream, int pan, int tilt, int zoom);
+    static int cb_audio_out(void* user, const char* stream, const char* codec,
+                            const uint8_t* data, size_t len);
 
     void on_detection(const ipc_mini::media::DetectionResult& result);
 
