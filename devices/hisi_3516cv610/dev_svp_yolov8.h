@@ -22,39 +22,21 @@ namespace hisilicon{namespace dev{
         size_t work_buf_stride;
     }svp_npu_task_info_t;
 
-#define SVP_RECT_POINT_NUM 4
-    typedef struct
-    {
-        td_u16 class_id;
-        float score;
-        ot_point point[SVP_RECT_POINT_NUM];
-    }svp_npu_rect_t;
-
-#define SVP_RECT_NUM 64
-    typedef struct
-    {
-        td_u16 num;
-        svp_npu_rect_t rect[SVP_RECT_NUM];
-    }svp_npu_rect_info_t;
-
-    class yolov8 
-        :public ipc_mini::util::stream_obj
-        ,public ipc_mini::util::stream_post
-        ,public std::enable_shared_from_this<yolov8>
+    class yolov8 : public svp_detector
     {
         public:
             yolov8(int32_t chn,int32_t stream,std::shared_ptr<vi> vi_ptr,const char* model_path);
-            ~yolov8();
+            ~yolov8() override;
 
-            bool start(ot_venc_chn svc_venc_chn);
-            void stop();
+            bool start(ot_venc_chn svc_venc_chn) override;
+            void stop() override;
 
-            int32_t venc_w();
-            int32_t venc_h();
+            int32_t venc_w() override;
+            int32_t venc_h() override;
 
             /** Called after get_svp_rio succeeds; keep light (no network). */
             void set_detection_hook(
-                std::function<void(const svp_npu_rect_info_t&)> hook);
+                std::function<void(const svp_npu_rect_info_t&)> hook) override;
 
         private:
             bool create_vpss_grp_chn();

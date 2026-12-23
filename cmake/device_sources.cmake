@@ -20,6 +20,7 @@ set(ZIPCG_DEVICE_CPP_SOURCES
     "${ZIPCG_DEVICE_ROOT}/dev_osd.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_svp.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_svp_yolov8.cpp"
+    "${ZIPCG_DEVICE_ROOT}/aidetect/dev_aidetect.cpp"
     "${ZIPCG_DEVICE_ROOT}/dev_std.cpp"
     "${ZIPCG_DEVICE_ROOT}/font_renderer.cpp"
 )

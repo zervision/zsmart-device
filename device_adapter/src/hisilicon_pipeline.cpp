@@ -8,6 +8,7 @@
 #include "dev_scene_iq.h"
 #include "dev_selfcheck.h"
 #include "dev_svp.h"
+#include "aidetect/dev_aidetect.h"
 #include "dev_svp_yolov8.h"
 #include "font_renderer.h"
 #include "media/detection.h"
@@ -507,6 +508,7 @@ bool HisiliconPipeline::start_yolov8_async(uint64_t generation)
     std::shared_ptr<AiStreamPublisher> publisher;
     std::shared_ptr<media::DetectionSource> source;
     std::string model_file;
+    std::string engine = "yolov8";
     int channel_id = 0;
     int ai_width = 640;
     int ai_height = 640;
@@ -522,6 +524,7 @@ bool HisiliconPipeline::start_yolov8_async(uint64_t generation)
         publisher = ai_publisher_;
         source = detection_source_;
         model_file = options_.streams.ai.model;
+        engine = options_.streams.ai.engine;
         channel_id = options_.channel_id;
         ai_width = options_.streams.ai.width;
         ai_height = options_.streams.ai.height;
@@ -533,18 +536,42 @@ bool HisiliconPipeline::start_yolov8_async(uint64_t generation)
         return false;
     }
 
-    auto detector = std::make_shared<hisilicon::dev::yolov8>(
-        channel_id, AI_STREAM_ID, vi, model_file.c_str());
+    std::shared_ptr<hisilicon::dev::svp_detector> detector;
+    if (engine == "aidetect") {
+        std::vector<std::string> models;
+        size_t pos = 0;
+        while (pos <= model_file.size()) {
+            const size_t comma = model_file.find(',', pos);
+            const std::string part = model_file.substr(
+                pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            if (!part.empty()) {
+                models.push_back(part);
+            }
+            if (comma == std::string::npos) {
+                break;
+            }
+            pos = comma + 1;
+        }
+        detector = std::make_shared<hisilicon::dev::aidetect>(
+            channel_id, AI_STREAM_ID, vi, models);
+    } else {
+        detector = std::make_shared<hisilicon::dev::yolov8>(
+            channel_id, AI_STREAM_ID, vi, model_file.c_str());
+    }
     if (source) {
         detector->set_detection_hook(
             [source, ai_width, ai_height](
                 const hisilicon::dev::svp_npu_rect_info_t& info) {
                 media::DetectionResult result;
                 result.pts_ms = 0;
-                result.frame_width = ai_width;
-                result.frame_height = ai_height;
-                const float norm_w = ai_width > 0 ? static_cast<float>(ai_width) : 640.f;
-                const float norm_h = ai_height > 0 ? static_cast<float>(ai_height) : 640.f;
+                const int fw = info.frame_width > 0
+                                   ? static_cast<int>(info.frame_width) : ai_width;
+                const int fh = info.frame_height > 0
+                                   ? static_cast<int>(info.frame_height) : ai_height;
+                result.frame_width = fw;
+                result.frame_height = fh;
+                const float norm_w = fw > 0 ? static_cast<float>(fw) : 640.f;
+                const float norm_h = fh > 0 ? static_cast<float>(fh) : 640.f;
                 const td_u16 n =
                     std::min<td_u16>(info.num, SVP_RECT_NUM);
                 result.boxes.reserve(n);
@@ -553,6 +580,7 @@ bool HisiliconPipeline::start_yolov8_async(uint64_t generation)
                     media::DetectionBox box;
                     box.class_id = r.class_id;
                     box.score = r.score;
+                    box.label = r.label;
                     const float x0 = static_cast<float>(r.point[0].x);
                     const float y0 = static_cast<float>(r.point[0].y);
                     const float x1 = static_cast<float>(r.point[2].x);

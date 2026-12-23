@@ -317,9 +317,19 @@ int main(int argc, char** argv)
     }
     config::resolve_runtime_paths(runtime_config, install_root);
     if (runtime_config.streams.ai.enable) {
-        if (!path_is_file(runtime_config.streams.ai.model)) {
-            diag.warnings.push_back("streams.ai.model 文件不存在: " +
-                                    runtime_config.streams.ai.model);
+        {
+            const std::string& models = runtime_config.streams.ai.model;
+            size_t pos = 0;
+            while (pos <= models.size()) {
+                const size_t comma = models.find(',', pos);
+                const std::string part = models.substr(
+                    pos, comma == std::string::npos ? std::string::npos : comma - pos);
+                if (!part.empty() && !path_is_file(part)) {
+                    diag.warnings.push_back("streams.ai.model 文件不存在: " + part);
+                }
+                if (comma == std::string::npos) break;
+                pos = comma + 1;
+            }
         }
         if (!path_is_file(runtime_config.streams.ai.acl)) {
             diag.warnings.push_back("streams.ai.acl 文件不存在: " +

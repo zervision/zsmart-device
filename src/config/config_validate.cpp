@@ -142,8 +142,8 @@ bool validate_config(const RuntimeConfig& config, std::string& error,
         }
     }
     if (ai.enable) {
-        if (ai.engine != "yolov8") {
-            error = "streams.ai.engine 仅支持 \"yolov8\"";
+        if (ai.engine != "yolov8" && ai.engine != "aidetect") {
+            error = "streams.ai.engine 仅支持 \"yolov8\" / \"aidetect\"";
             return false;
         }
         if (ai.model.empty()) {

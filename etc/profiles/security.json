@@ -68,12 +68,12 @@
       // YOLOv8 识别流：按需启动，无人/无事件空闲 idle_stop_sec 秒后停
       "enable": true,
       "start": "on_demand",
-      "engine": "yolov8",
-      "model": "yolov8/yolov8_new_rpn.om",
+      "engine": "aidetect",
+      "model": "aidetect/det_hv_hor.bin,aidetect/det_pet_hor.bin",
       "acl": "yolov8/acl.json",
-      "width": 640,
-      "height": 640,
-      "fps": 1,
+      "width": 1920,
+      "height": 1080,
+      "fps": 5,
       "idle_stop_sec": 5
     }
   },

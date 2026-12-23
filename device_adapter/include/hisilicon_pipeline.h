@@ -12,7 +12,7 @@
 #include <thread>
 
 namespace hisilicon::dev {
-class yolov8;
+class svp_detector;
 class snap;
 }
 
@@ -86,7 +86,7 @@ private:
     std::shared_ptr<EncodedStreamChannel> encoded_channel_;
     std::shared_ptr<AiStreamPublisher> ai_publisher_;
     std::shared_ptr<media::DetectionSource> detection_source_;
-    std::shared_ptr<hisilicon::dev::yolov8> yolov8_;
+    std::shared_ptr<hisilicon::dev::svp_detector> yolov8_;
     std::mutex stream_mutex_;
     std::condition_variable stream_cv_;
     std::condition_variable ai_cv_;

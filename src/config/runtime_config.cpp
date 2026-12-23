@@ -185,7 +185,23 @@ void resolve_runtime_paths(RuntimeConfig& config,
         }
         return install_root + "/" + path;
     };
-    config.streams.ai.model = resolve(config.streams.ai.model);
+    {
+        std::string out;
+        size_t pos = 0;
+        const std::string& models = config.streams.ai.model;
+        while (pos <= models.size()) {
+            const size_t comma = models.find(',', pos);
+            const std::string part = models.substr(
+                pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            if (!part.empty()) {
+                if (!out.empty()) out += ',';
+                out += resolve(part);
+            }
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        config.streams.ai.model = out;
+    }
     config.streams.ai.acl = resolve(config.streams.ai.acl);
     config.record.directory = resolve(config.record.directory);
     config.web.www = resolve(config.web.www);

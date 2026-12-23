@@ -104,7 +104,7 @@ namespace hisilicon{namespace dev{
 static std::vector<std::string> g_yolov8_class_str = {"person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush"};
 
     yolov8::yolov8(int32_t chn,int32_t stream,std::shared_ptr<vi> vi_ptr,const char* model_path)
-        :stream_obj("yolov8_stream",chn,stream),m_is_start(false),m_model_path(model_path),m_vi_ptr(vi_ptr),m_vb_poolid(OT_VB_INVALID_POOL_ID)
+        :svp_detector("yolov8_stream",chn,stream),m_is_start(false),m_model_path(model_path),m_vi_ptr(vi_ptr),m_vb_poolid(OT_VB_INVALID_POOL_ID)
          ,m_vpss_grp(0),m_vpss_chn(0),m_model_mem_size(0),m_model_mem_ptr(NULL),m_model_id(0),m_model_desc(NULL)
          ,m_input_num(0),m_output_num(0),m_dynamic_batch_idx(0),m_svc_venc_chn(OT_INVALID_HANDLE)
     {
@@ -647,6 +647,8 @@ static std::vector<std::string> g_yolov8_class_str = {"person", "bicycle", "car"
         std::vector<std::vector<float>> finalBoxes;
         MulticlassNms(finalBoxes, bboxes, 0.45,false);
 
+        rect_info->frame_width = (td_u32)m_pic_size.width;
+        rect_info->frame_height = (td_u32)m_pic_size.height;
         const std::size_t rect_count = std::min<std::size_t>(
             finalBoxes.size(), SVP_RECT_NUM);
         rect_info->num = static_cast<td_u16>(rect_count);
@@ -678,6 +680,12 @@ static std::vector<std::string> g_yolov8_class_str = {"person", "bicycle", "car"
             rect_info->rect[i].class_id = std::isfinite(classId) && classId >= 0.0f
                 ? static_cast<td_u16>(classId)
                 : 0;
+            const char* name = "object";
+            if (rect_info->rect[i].class_id < g_yolov8_class_str.size()) {
+                name = g_yolov8_class_str[rect_info->rect[i].class_id].c_str();
+            }
+            std::snprintf(rect_info->rect[i].label,
+                          sizeof(rect_info->rect[i].label), "%s", name);
         }
 
         return true;
