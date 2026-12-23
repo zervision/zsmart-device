@@ -305,6 +305,33 @@ bool validate_config(const RuntimeConfig& config, std::string& error,
         return false;
     }
 
+    const auto& onvif = config.onvif;
+    if (onvif.default_width < 1 || onvif.default_width > 8192 ||
+        onvif.default_height < 1 || onvif.default_height > 8192 ||
+        onvif.default_fps < 1 || onvif.default_fps > 120 ||
+        onvif.default_bitrate_kbps < 1) {
+        error = "onvif 默认码流参数非法（宽/高 1..8192，fps 1..120，码率 >=1）";
+        return false;
+    }
+
+    const auto& gb = config.gb28181;
+    if (gb.enable || gb.server_port != 0) {
+        if (gb.server_port < 1 || gb.server_port > 65535 ||
+            gb.local_port < 1 || gb.local_port > 65535) {
+            error = "gb28181.server_port/local_port 必须在 1..65535";
+            return false;
+        }
+    }
+    if (gb.rtp_port_min < 1 || gb.rtp_port_max > 65535 ||
+        gb.rtp_port_min > gb.rtp_port_max) {
+        error = "gb28181.rtp_port_min/max 范围非法";
+        return false;
+    }
+    if (gb.keepalive_sec < 1 || gb.expires < 1) {
+        error = "gb28181.keepalive_sec/expires 必须为正";
+        return false;
+    }
+
     for (std::size_t i = 0; i < config.events.size(); ++i) {
         const auto& rule = config.events[i];
         if (rule.type == zsmart::event::RuleType::Intrusion &&

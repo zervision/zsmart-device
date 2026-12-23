@@ -106,8 +106,52 @@ struct WebConfig {
     bool enable{true};
     int port{80};
     std::string www{"www"};
-    std::string user;
-    std::string password;
+    /** 管理台登录账号：默认 admin/admin（写在配置里，页面不可改）。 */
+    std::string user{"admin"};
+    std::string password{"admin"};
+};
+
+/** ONVIF 设备端（写入 zms ini 的 [onvif] 段）。 */
+struct OnvifConfig {
+    bool enable{true};
+    std::string user{"admin"};
+    std::string password{"admin123"};
+    std::string manufacturer{"zeroo"};
+    std::string model{"zsmart-camera"};
+    std::string firmware_version{"1.0.0"};
+    std::string serial_number;
+    std::string hardware_id{"zsmart"};
+    std::string hostname;
+    std::string scopes;
+    std::string streams{"main,sub"};
+    int default_width{1920};
+    int default_height{1080};
+    int default_fps{25};
+    int default_bitrate_kbps{4096};
+    bool discovery{true};
+};
+
+/** GB28181 设备端（写入 zms ini 的 [gb28181] 段）。 */
+struct Gb28181Config {
+    bool enable{false};
+    std::string device_id{"34020000001320000001"};
+    std::string channel_id{"34020000001320000001"};
+    std::string server_id{"34020000002000000001"};
+    std::string server_addr{"127.0.0.1"};
+    int server_port{5060};
+    int local_port{5060};
+    std::string domain{"3402000000"};
+    std::string user{"34020000001320000001"};
+    std::string password{"change-me"};
+    std::string device_name{"zsmart-camera"};
+    std::string manufacturer{"zeroo"};
+    std::string model{"zsmart-camera"};
+    std::string app{"live"};
+    std::string stream{"main"};
+    int keepalive_sec{60};
+    int expires{3600};
+    int rtp_port_min{40000};
+    int rtp_port_max{40010};
 };
 
 struct RuntimeConfig {
@@ -127,6 +171,8 @@ struct RuntimeConfig {
     SignalingConfig signaling;
     PushConfig push;
     WebConfig web;
+    OnvifConfig onvif;
+    Gb28181Config gb28181;
     std::vector<zsmart::event::Rule> events;
 };
 

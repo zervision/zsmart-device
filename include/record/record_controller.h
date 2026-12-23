@@ -45,16 +45,15 @@ private:
 };
 
 /**
- * 用 RecordConfig 生成引擎实际使用的 zms 配置：
- * 复制 src_ini 并把 [storage] 段映射为 JSON 配置里的录像项
- * （dir / default_format / slot_max_second / retention_days / capacity_gb），
- * 写入 dst_ini。返回 dst_ini；任何失败返回空串（调用方回退 src_ini）。
+ * 生成引擎实际使用的 zms 配置：复制 src_ini，并把 JSON 配置映射进若干段：
+ *   [storage]（录像）、[onvif]、[gb28181]，写入 dst_ini。
+ * 返回 dst_ini；任何失败返回空串（调用方回退 src_ini）。
  *
- * 说明：segment_sec→slot_max_second；retain_sec 向上取整到天（存储按天回收）；
- * max_bytes_mb 向上取整到 GB（PS 槽位池按 GB 计算容量），0 表示不限制。
+ * 录像项说明：segment_sec→slot_max_second；retain_sec 向上取整到天；
+ * max_bytes_mb 向上取整到 GB，0 表示不限制。
  */
 std::string write_effective_zms_ini(const std::string& src_ini,
                                     const std::string& dst_ini,
-                                    const ipc_mini::config::RecordConfig& cfg);
+                                    const ipc_mini::config::RuntimeConfig& cfg);
 
 } // namespace zsmart::record

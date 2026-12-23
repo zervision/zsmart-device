@@ -214,9 +214,28 @@ void RecordController::stop()
     active_format_ = 0;
 }
 
+namespace {
+
+struct IniSectionOverrides {
+    std::string name;
+    std::vector<std::pair<std::string, std::string>> values;
+};
+
+std::string sanitize_ini_value(std::string v)
+{
+    for (char& c : v) {
+        if (c == '\n' || c == '\r') {
+            c = ' ';
+        }
+    }
+    return v;
+}
+
+} // namespace
+
 std::string write_effective_zms_ini(const std::string& src_ini,
                                     const std::string& dst_ini,
-                                    const ipc_mini::config::RecordConfig& cfg)
+                                    const ipc_mini::config::RuntimeConfig& cfg)
 {
     std::ifstream in(src_ini);
     if (!in) {
@@ -231,68 +250,130 @@ std::string write_effective_zms_ini(const std::string& src_ini,
         lines.push_back(line);
     }
 
-    /* 由 JSON 配置推导的 [storage] 键值。 */
-    std::vector<std::pair<std::string, std::string>> overrides;
-    if (!cfg.directory.empty()) {
-        overrides.emplace_back("dir", cfg.directory);
+    std::vector<IniSectionOverrides> sections;
+
+    {
+        IniSectionOverrides sec;
+        sec.name = "storage";
+        const auto& rc = cfg.record;
+        if (!rc.directory.empty()) {
+            sec.values.emplace_back("dir", rc.directory);
+        }
+        sec.values.emplace_back("default_format", rc.format);
+        sec.values.emplace_back("slot_max_second", std::to_string(rc.segment_sec));
+        const int days = rc.retain_sec > 0 ? (rc.retain_sec + 86399) / 86400 : 1;
+        sec.values.emplace_back("retention_days", std::to_string(days > 0 ? days : 1));
+        if (rc.max_bytes_mb > 0) {
+            const int gb = (rc.max_bytes_mb + 1023) / 1024;
+            sec.values.emplace_back("capacity_gb", std::to_string(gb > 0 ? gb : 1));
+        }
+        sec.values.emplace_back("source", "inproc");
+        sections.push_back(std::move(sec));
     }
-    overrides.emplace_back("default_format", cfg.format);
-    overrides.emplace_back("slot_max_second", std::to_string(cfg.segment_sec));
-    const int days = cfg.retain_sec > 0
-        ? (cfg.retain_sec + 86399) / 86400
-        : 1;
-    overrides.emplace_back("retention_days", std::to_string(days > 0 ? days : 1));
-    if (cfg.max_bytes_mb > 0) {
-        const int gb = (cfg.max_bytes_mb + 1023) / 1024;
-        overrides.emplace_back("capacity_gb", std::to_string(gb > 0 ? gb : 1));
+    {
+        const auto& o = cfg.onvif;
+        IniSectionOverrides sec;
+        sec.name = "onvif";
+        auto b = [](bool v) { return std::string(v ? "1" : "0"); };
+        sec.values.emplace_back("enable", b(o.enable));
+        sec.values.emplace_back("user", o.user);
+        sec.values.emplace_back("password", o.password);
+        sec.values.emplace_back("manufacturer", o.manufacturer);
+        sec.values.emplace_back("model", o.model);
+        sec.values.emplace_back("firmware_version", o.firmware_version);
+        sec.values.emplace_back("serial_number", o.serial_number);
+        sec.values.emplace_back("hardware_id", o.hardware_id);
+        sec.values.emplace_back("hostname", o.hostname);
+        sec.values.emplace_back("scopes", o.scopes);
+        sec.values.emplace_back("streams", o.streams);
+        sec.values.emplace_back("default_width", std::to_string(o.default_width));
+        sec.values.emplace_back("default_height", std::to_string(o.default_height));
+        sec.values.emplace_back("default_fps", std::to_string(o.default_fps));
+        sec.values.emplace_back("default_bitrate_kbps", std::to_string(o.default_bitrate_kbps));
+        sec.values.emplace_back("discovery", b(o.discovery));
+        sections.push_back(std::move(sec));
     }
-    /* 设备与存储同进程：录制器直接挂本地直播源，不走 pull 代理。 */
-    overrides.emplace_back("source", "inproc");
+    {
+        const auto& g = cfg.gb28181;
+        IniSectionOverrides sec;
+        sec.name = "gb28181";
+        auto b = [](bool v) { return std::string(v ? "1" : "0"); };
+        sec.values.emplace_back("enable", b(g.enable));
+        sec.values.emplace_back("device_id", g.device_id);
+        sec.values.emplace_back("channel_id", g.channel_id);
+        sec.values.emplace_back("server_id", g.server_id);
+        sec.values.emplace_back("server_addr", g.server_addr);
+        sec.values.emplace_back("server_port", std::to_string(g.server_port));
+        sec.values.emplace_back("local_port", std::to_string(g.local_port));
+        sec.values.emplace_back("domain", g.domain);
+        sec.values.emplace_back("user", g.user);
+        sec.values.emplace_back("password", g.password);
+        sec.values.emplace_back("device_name", g.device_name);
+        sec.values.emplace_back("manufacturer", g.manufacturer);
+        sec.values.emplace_back("model", g.model);
+        sec.values.emplace_back("app", g.app);
+        sec.values.emplace_back("stream", g.stream);
+        sec.values.emplace_back("keepalive_sec", std::to_string(g.keepalive_sec));
+        sec.values.emplace_back("expires", std::to_string(g.expires));
+        sec.values.emplace_back("rtp_port_min", std::to_string(g.rtp_port_min));
+        sec.values.emplace_back("rtp_port_max", std::to_string(g.rtp_port_max));
+        sections.push_back(std::move(sec));
+    }
+
+    std::vector<bool> section_seen(sections.size(), false);
+    std::vector<std::vector<bool>> done(sections.size());
+    for (size_t i = 0; i < sections.size(); ++i) {
+        done[i].assign(sections[i].values.size(), false);
+    }
 
     std::vector<std::string> out;
     std::string section;
-    bool saw_storage = false;
-    bool inserted = false;
-    std::vector<bool> done(overrides.size(), false);
+    int cur = -1;
 
-    auto flush_overrides = [&]() {
-        if (inserted) {
+    /* 段落结束时补齐该段在源文件里缺失的键。 */
+    auto flush_section = [&]() {
+        if (cur < 0) {
             return;
         }
-        for (size_t i = 0; i < overrides.size(); ++i) {
-            if (!done[i]) {
-                out.push_back(overrides[i].first + " = " + overrides[i].second);
-                done[i] = true;
+        for (size_t i = 0; i < sections[cur].values.size(); ++i) {
+            if (!done[cur][i]) {
+                out.push_back(sections[cur].values[i].first + " = " +
+                              sanitize_ini_value(sections[cur].values[i].second));
+                done[cur][i] = true;
             }
         }
-        inserted = true;
     };
 
     for (const auto& raw : lines) {
         const std::string t = trim(raw);
         if (!t.empty() && t[0] == '[') {
-            if (section == "storage") {
-                flush_overrides();
-            }
+            flush_section();
             const auto end = t.find(']');
             section = end == std::string::npos ? std::string()
                                                : trim(t.substr(1, end - 1));
-            if (section == "storage") {
-                saw_storage = true;
+            cur = -1;
+            for (size_t i = 0; i < sections.size(); ++i) {
+                if (sections[i].name == section) {
+                    cur = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (cur >= 0) {
+                section_seen[cur] = true;
             }
             out.push_back(raw);
             continue;
         }
-        if (section == "storage" && !t.empty() && t[0] != '#' && t[0] != ';') {
+        if (cur >= 0 && !t.empty() && t[0] != '#' && t[0] != ';') {
             const auto eq = t.find('=');
             if (eq != std::string::npos) {
                 const std::string key = trim(t.substr(0, eq));
                 bool replaced = false;
-                for (size_t i = 0; i < overrides.size(); ++i) {
-                    if (key == overrides[i].first) {
-                        out.push_back(overrides[i].first + " = " +
-                                      overrides[i].second);
-                        done[i] = true;
+                for (size_t i = 0; i < sections[cur].values.size(); ++i) {
+                    if (key == sections[cur].values[i].first) {
+                        out.push_back(sections[cur].values[i].first + " = " +
+                                      sanitize_ini_value(sections[cur].values[i].second));
+                        done[cur][i] = true;
                         replaced = true;
                         break;
                     }
@@ -304,14 +385,15 @@ std::string write_effective_zms_ini(const std::string& src_ini,
         }
         out.push_back(raw);
     }
-    if (section == "storage") {
-        flush_overrides();
-    }
-    if (!saw_storage) {
-        out.push_back("");
-        out.push_back("[storage]");
-        for (const auto& kv : overrides) {
-            out.push_back(kv.first + " = " + kv.second);
+    flush_section();
+    for (size_t i = 0; i < sections.size(); ++i) {
+        if (!section_seen[i]) {
+            out.push_back("");
+            out.push_back("[" + sections[i].name + "]");
+            for (size_t j = 0; j < sections[i].values.size(); ++j) {
+                out.push_back(sections[i].values[j].first + " = " +
+                              sanitize_ini_value(sections[i].values[j].second));
+            }
         }
     }
 

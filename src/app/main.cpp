@@ -405,7 +405,7 @@ int main(int argc, char** argv)
     feed_cfg.stream_id = push.stream_id;
     const std::string base_zms_ini = config_dir + "/zms.ini";
     const std::string eff_zms_ini = record::write_effective_zms_ini(
-        base_zms_ini, config_dir + "/runtime_zms.ini", runtime_config.record);
+        base_zms_ini, config_dir + "/runtime_zms.ini", runtime_config);
     feed_cfg.zms_config = eff_zms_ini.empty() ? base_zms_ini : eff_zms_ini;
     std::printf("[zsmart] zms ini: %s\n", feed_cfg.zms_config.c_str());
     feed_cfg.module_dir = install_root + "/modules";

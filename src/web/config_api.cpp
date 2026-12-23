@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <random>
 #include <sstream>
 
 namespace zsmart::web {
@@ -44,6 +45,16 @@ std::string b64decode(const std::string& in)
     return out;
 }
 
+constexpr int64_t kSessionTtlMs = 12LL * 3600 * 1000;
+constexpr size_t kMaxSessions = 64;
+
+int64_t steady_ms()
+{
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch())
+        .count();
+}
+
 bool eq_ci_prefix(const std::string& s, const std::string& prefix)
 {
     if (s.size() < prefix.size()) {
@@ -56,11 +67,6 @@ bool eq_ci_prefix(const std::string& s, const std::string& prefix)
         if (a != b) return false;
     }
     return true;
-}
-
-std::string json_str(const char* s)
-{
-    return std::string(s ? s : "");
 }
 
 } // namespace
@@ -138,11 +144,8 @@ bool ConfigApi::write_config(const std::string& json, std::string& err) const
     return true;
 }
 
-bool ConfigApi::auth_ok(const HttpRequest& req) const
+bool ConfigApi::basic_ok(const HttpRequest& req) const
 {
-    if (user_.empty()) {
-        return true; /* 未配置账号：开放（仅建议内网） */
-    }
     const std::string auth = req.header("authorization");
     if (!eq_ci_prefix(auth, "Basic ")) {
         return false;
@@ -152,6 +155,153 @@ bool ConfigApi::auth_ok(const HttpRequest& req) const
         return false;
     }
     return decoded == (user_ + ":" + pass_);
+}
+
+std::string ConfigApi::cookie_sid(const HttpRequest& req) const
+{
+    const std::string cookie = req.header("cookie");
+    if (cookie.empty()) {
+        return std::string();
+    }
+    const std::string name = "zsmart_sid=";
+    size_t pos = 0;
+    while (pos < cookie.size()) {
+        size_t end = cookie.find(';', pos);
+        if (end == std::string::npos) {
+            end = cookie.size();
+        }
+        std::string item = cookie.substr(pos, end - pos);
+        size_t a = 0;
+        while (a < item.size() && (item[a] == ' ' || item[a] == '\t')) ++a;
+        item = item.substr(a);
+        if (item.compare(0, name.size(), name) == 0) {
+            std::string sid = item.substr(name.size());
+            while (!sid.empty() && (sid.back() == ' ' || sid.back() == '\t')) {
+                sid.pop_back();
+            }
+            return sid;
+        }
+        pos = end + 1;
+    }
+    return std::string();
+}
+
+bool ConfigApi::session_valid(const std::string& sid) const
+{
+    if (sid.empty()) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(sessions_mu_);
+    auto it = sessions_.find(sid);
+    if (it == sessions_.end()) {
+        return false;
+    }
+    if (it->second.expire_ms <= steady_ms()) {
+        sessions_.erase(it);
+        return false;
+    }
+    return true;
+}
+
+std::string ConfigApi::create_session()
+{
+    std::random_device rd;
+    std::mt19937_64 gen((static_cast<uint64_t>(rd()) << 32) ^ rd() ^
+                        static_cast<uint64_t>(steady_ms()));
+    char buf[33];
+    std::snprintf(buf, sizeof(buf), "%016llx%016llx",
+                  static_cast<unsigned long long>(gen()),
+                  static_cast<unsigned long long>(gen()));
+    std::string sid(buf, 32);
+    std::lock_guard<std::mutex> lock(sessions_mu_);
+    const int64_t now = steady_ms();
+    for (auto it = sessions_.begin(); it != sessions_.end();) {
+        if (it->second.expire_ms <= now) {
+            it = sessions_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (sessions_.size() >= kMaxSessions) {
+        /* 会话数上限：淘汰最早过期的（设备本地管理台并发极低）。 */
+        auto oldest = sessions_.begin();
+        for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
+            if (it->second.expire_ms < oldest->second.expire_ms) {
+                oldest = it;
+            }
+        }
+        sessions_.erase(oldest);
+    }
+    sessions_[sid] = Session{user_, now + kSessionTtlMs};
+    return sid;
+}
+
+void ConfigApi::end_session(const std::string& sid)
+{
+    if (sid.empty()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(sessions_mu_);
+    sessions_.erase(sid);
+}
+
+bool ConfigApi::auth_ok(const HttpRequest& req) const
+{
+    if (user_.empty()) {
+        return true; /* 未配置账号：开放（仅建议内网） */
+    }
+    if (basic_ok(req)) {
+        return true;
+    }
+    return session_valid(cookie_sid(req));
+}
+
+bool ConfigApi::handle_login(const HttpRequest& req, HttpResponse& resp)
+{
+    if (req.method != "POST") {
+        resp.status = 405;
+        resp.body = "{\"code\":-405,\"msg\":\"POST only\"}";
+        return true;
+    }
+    Json::Value root;
+    Json::Reader reader;
+    if (!reader.parse(req.body, root, false) || !root.isObject()) {
+        resp.status = 400;
+        resp.body = "{\"code\":-400,\"msg\":\"invalid JSON\"}";
+        return true;
+    }
+    const std::string u = root["user"].isString() ? root["user"].asString() : "";
+    const std::string pw =
+        root["password"].isString() ? root["password"].asString() : "";
+    if (user_.empty() || u != user_ || pw != pass_) {
+        zn_warn("[web] login failed for user '%s'", u.c_str());
+        resp.status = 401;
+        resp.body = "{\"code\":-401,\"msg\":\"invalid username or password\"}";
+        return true;
+    }
+    const std::string sid = create_session();
+    resp.status = 200;
+    resp.extra_headers.push_back(
+        "Set-Cookie: zsmart_sid=" + sid +
+        "; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200");
+    resp.body = "{\"code\":0,\"msg\":\"ok\",\"user\":\"" + u + "\"}";
+    zn_info("[web] login ok for user '%s'", u.c_str());
+    return true;
+}
+
+bool ConfigApi::handle_logout(const HttpRequest& req, HttpResponse& resp)
+{
+    if (req.method != "POST") {
+        resp.status = 405;
+        resp.body = "{\"code\":-405,\"msg\":\"POST only\"}";
+        return true;
+    }
+    end_session(cookie_sid(req));
+    resp.status = 200;
+    resp.extra_headers.push_back(
+        "Set-Cookie: zsmart_sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    resp.body = "{\"code\":0,\"msg\":\"ok\"}";
+    return true;
 }
 
 std::string ConfigApi::capabilities_json() const
@@ -208,6 +358,38 @@ bool ConfigApi::handle(const HttpRequest& req, HttpResponse& resp)
     resp.content_type = "application/json; charset=utf-8";
 
     const std::string& p = req.path;
+
+    /* ── 会话 ─────────────────────────────────────────────────────────── */
+    if (p == "/api/session") {
+        const bool authed = auth_ok(req);
+        resp.status = 200;
+        resp.body = std::string("{\"code\":0,\"authenticated\":") +
+                    (authed ? "true" : "false") + ",\"user\":\"" +
+                    (authed ? user_ : std::string()) + "\"}";
+        return true;
+    }
+    if (p == "/api/login") {
+        return handle_login(req, resp);
+    }
+    if (p == "/api/logout") {
+        return handle_logout(req, resp);
+    }
+
+    /* ── 静态页面门禁 ─────────────────────────────────────────────────── */
+    if (p == "/" || p == "/index.html" || p == "/login.html") {
+        const bool authed = auth_ok(req);
+        const bool want_login = (p == "/login.html");
+        if (authed == want_login) {
+            resp.status = 302;
+            resp.content_type = "text/plain; charset=utf-8";
+            resp.extra_headers.push_back(want_login ? "Location: /"
+                                                    : "Location: /login.html");
+            resp.body.clear();
+            return true;
+        }
+        return false; /* 交给静态文件服务 */
+    }
+
     if (p == "/api/capabilities") {
         if (!auth_ok(req)) {
             resp.status = 401;

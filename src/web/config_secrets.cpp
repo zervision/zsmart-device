@@ -49,6 +49,17 @@ void mask_all(Json::Value& root)
     if (root.isMember("signaling")) {
         mask_string(root["signaling"], "token");
     }
+    if (root.isMember("web")) {
+        /* 登录账号/密码在页面不可修改：GET 只看到掩码。 */
+        mask_string(root["web"], "user");
+        mask_string(root["web"], "password");
+    }
+    if (root.isMember("onvif")) {
+        mask_string(root["onvif"], "password");
+    }
+    if (root.isMember("gb28181")) {
+        mask_string(root["gb28181"], "password");
+    }
     if (root.isMember("webrtc")) {
         /* webrtc.signaling_token 是板端预览页要用的观看 token（viewer 身份，
          * 页面同源读取），掩掉页面就无法连信令；只掩真正的设备身份与静态
@@ -120,6 +131,24 @@ void restore_all(Json::Value& posted, const Json::Value& previous)
     }
     if (posted.isMember("webrtc")) {
         restore_ice_servers(posted["webrtc"], previous["webrtc"]);
+    }
+    if (posted.isMember("onvif")) {
+        restore_string(posted["onvif"], previous["onvif"], "password");
+    }
+    if (posted.isMember("gb28181")) {
+        restore_string(posted["gb28181"], previous["gb28181"], "password");
+    }
+    /* web.user / web.password 不可经管理页修改：无论页面提交什么，
+     * 一律恢复为上一版真值（上一版缺失则删键，回落到配置模板默认值）。 */
+    if (posted.isMember("web") && posted["web"].isObject()) {
+        for (const char* key : {"user", "password"}) {
+            if (previous.isObject() && previous.isMember("web") &&
+                previous["web"].isObject() && previous["web"].isMember(key)) {
+                posted["web"][key] = previous["web"][key];
+            } else if (posted["web"].isMember(key)) {
+                posted["web"].removeMember(key);
+            }
+        }
     }
 }
 

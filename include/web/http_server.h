@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace zsmart::web {
 
@@ -26,9 +27,11 @@ struct HttpResponse {
     int status{200};
     std::string content_type{"application/json; charset=utf-8"};
     std::string body;
+    std::vector<std::string> extra_headers; /* 原始头行，不含 CRLF */
 };
 
-/* 返回 true 表示已处理（用 resp）；false 则回落静态文件。 */
+/* 返回 true 表示已处理（用 resp）；false 则回落静态文件（/api/ 开头路径回落 404）。
+ * 所有路径都会先调用 ApiHandler，便于做登录态门禁/重定向。 */
 using ApiHandler = std::function<bool(const HttpRequest&, HttpResponse&)>;
 
 /**

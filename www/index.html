@@ -8,12 +8,23 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">zsmart-device</div>
+    <div class="brand">
+      <span class="logo">Z</span>
+      <span class="brand-name">ZSMART</span>
+    </div>
+    <nav class="tabs" aria-label="主视图">
+      <button class="tab" id="tabPreview" type="button">预览</button>
+      <button class="tab" id="tabConfig" type="button">配置</button>
+    </nav>
     <div class="dev" id="devInfo">加载中…</div>
     <div class="stat" id="statusInfo"></div>
+    <div class="user-box">
+      <span class="user-name" id="userName"></span>
+      <button class="logout" id="logoutBtn" type="button">退出</button>
+    </div>
   </header>
-  <div class="layout">
-    <nav class="sidenav" id="nav" aria-label="主导航"></nav>
+  <div class="layout" id="layout">
+    <nav class="sidenav" id="nav" aria-label="配置导航"></nav>
     <div class="main-col">
       <main class="content" id="content">
         <div class="page-head">

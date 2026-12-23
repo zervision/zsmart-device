@@ -66,8 +66,51 @@
     "enable": true,
     "port": 80,
     "www": "www",                      // 相对安装根目录（/opt/zsmart/www）
-    "user": "",                        // 非空时 REST API 要求 HTTP Basic 鉴权
-    "password": ""
+    "user": "admin",                   // 管理台登录账号（页面不可修改）
+    "password": "admin"
+  },
+
+  // ── ONVIF 设备端（写入 zms ini 的 [onvif] 段，保存后需重启进程）────────────
+  "onvif": {
+    "enable": true,
+    "user": "admin",
+    "password": "admin123",
+    "manufacturer": "zeroo",
+    "model": "zsmart-camera",
+    "firmware_version": "1.0.0",
+    "serial_number": "",
+    "hardware_id": "zsmart",
+    "hostname": "",
+    "scopes": "",
+    "streams": "main,sub",
+    "default_width": 1920,
+    "default_height": 1080,
+    "default_fps": 25,
+    "default_bitrate_kbps": 4096,
+    "discovery": true
+  },
+
+  // ── GB28181 设备端（写入 zms ini 的 [gb28181] 段，保存后需重启进程）─────────
+  "gb28181": {
+    "enable": false,
+    "device_id": "34020000001320000001",
+    "channel_id": "34020000001320000001",
+    "server_id": "34020000002000000001",
+    "server_addr": "127.0.0.1",
+    "server_port": 5060,
+    "local_port": 5060,
+    "domain": "3402000000",
+    "user": "34020000001320000001",
+    "password": "change-me",
+    "device_name": "zsmart-camera",
+    "manufacturer": "zeroo",
+    "model": "zsmart-camera",
+    "app": "live",
+    "stream": "main",
+    "keepalive_sec": 60,
+    "expires": 3600,
+    "rtp_port_min": 40000,
+    "rtp_port_max": 40010
   },
 
   // ── 事件规则：区域入侵（polygon + min_dwell_ms）/ 越界（line_a/line_b + direction）──

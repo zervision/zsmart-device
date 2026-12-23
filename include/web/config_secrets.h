@@ -15,6 +15,8 @@ namespace zsmart::web {
  *   signaling.token
  *   webrtc.signaling_token
  *   webrtc.ice_servers[].username / credential
+ *   web.user / web.password（且 POST 时强制恢复旧值，页面不可修改）
+ *   onvif.password / gb28181.password
  */
 
 /** 掩码占位值；GET 返回它，POST 原样回传表示"保持原值"。 */

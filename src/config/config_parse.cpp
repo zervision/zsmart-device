@@ -322,8 +322,65 @@ bool parse_web(const Json::Value& object, const char* where,
     return optional_bool(object, where, "enable", true, web.enable, error) &&
         optional_int(object, where, "port", 80, web.port, error) &&
         optional_string(object, where, "www", "www", web.www, error) &&
-        optional_string(object, where, "user", "", web.user, error) &&
-        optional_string(object, where, "password", "", web.password, error);
+        optional_string(object, where, "user", "admin", web.user, error) &&
+        optional_string(object, where, "password", "admin", web.password, error);
+}
+
+bool parse_onvif(const Json::Value& object, const char* where,
+                 OnvifConfig& o, std::string& error)
+{
+    if (!object.isObject()) {
+        error = std::string(where) + " must be an object";
+        return false;
+    }
+    return optional_bool(object, where, "enable", true, o.enable, error) &&
+        optional_string(object, where, "user", "admin", o.user, error) &&
+        optional_string(object, where, "password", "admin123", o.password, error) &&
+        optional_string(object, where, "manufacturer", "zeroo", o.manufacturer, error) &&
+        optional_string(object, where, "model", "zsmart-camera", o.model, error) &&
+        optional_string(object, where, "firmware_version", "1.0.0", o.firmware_version, error) &&
+        optional_string(object, where, "serial_number", "", o.serial_number, error) &&
+        optional_string(object, where, "hardware_id", "zsmart", o.hardware_id, error) &&
+        optional_string(object, where, "hostname", "", o.hostname, error) &&
+        optional_string(object, where, "scopes", "", o.scopes, error) &&
+        optional_string(object, where, "streams", "main,sub", o.streams, error) &&
+        optional_int(object, where, "default_width", 1920, o.default_width, error) &&
+        optional_int(object, where, "default_height", 1080, o.default_height, error) &&
+        optional_int(object, where, "default_fps", 25, o.default_fps, error) &&
+        optional_int(object, where, "default_bitrate_kbps", 4096,
+                     o.default_bitrate_kbps, error) &&
+        optional_bool(object, where, "discovery", true, o.discovery, error);
+}
+
+bool parse_gb28181(const Json::Value& object, const char* where,
+                   Gb28181Config& g, std::string& error)
+{
+    if (!object.isObject()) {
+        error = std::string(where) + " must be an object";
+        return false;
+    }
+    return optional_bool(object, where, "enable", false, g.enable, error) &&
+        optional_string(object, where, "device_id", "34020000001320000001",
+                        g.device_id, error) &&
+        optional_string(object, where, "channel_id", "34020000001320000001",
+                        g.channel_id, error) &&
+        optional_string(object, where, "server_id", "34020000002000000001",
+                        g.server_id, error) &&
+        optional_string(object, where, "server_addr", "127.0.0.1", g.server_addr, error) &&
+        optional_int(object, where, "server_port", 5060, g.server_port, error) &&
+        optional_int(object, where, "local_port", 5060, g.local_port, error) &&
+        optional_string(object, where, "domain", "3402000000", g.domain, error) &&
+        optional_string(object, where, "user", "34020000001320000001", g.user, error) &&
+        optional_string(object, where, "password", "change-me", g.password, error) &&
+        optional_string(object, where, "device_name", "zsmart-camera", g.device_name, error) &&
+        optional_string(object, where, "manufacturer", "zeroo", g.manufacturer, error) &&
+        optional_string(object, where, "model", "zsmart-camera", g.model, error) &&
+        optional_string(object, where, "app", "live", g.app, error) &&
+        optional_string(object, where, "stream", "main", g.stream, error) &&
+        optional_int(object, where, "keepalive_sec", 60, g.keepalive_sec, error) &&
+        optional_int(object, where, "expires", 3600, g.expires, error) &&
+        optional_int(object, where, "rtp_port_min", 40000, g.rtp_port_min, error) &&
+        optional_int(object, where, "rtp_port_max", 40010, g.rtp_port_max, error);
 }
 
 bool parse_events(const Json::Value& array, const char* where,
@@ -579,6 +636,14 @@ bool parse_merged_config(const Json::Value& root, RuntimeConfig& config,
     }
     if (root.isMember("web") &&
         !parse_web(root["web"], "web", config.web, error)) {
+        return false;
+    }
+    if (root.isMember("onvif") &&
+        !parse_onvif(root["onvif"], "onvif", config.onvif, error)) {
+        return false;
+    }
+    if (root.isMember("gb28181") &&
+        !parse_gb28181(root["gb28181"], "gb28181", config.gb28181, error)) {
         return false;
     }
     if (root.isMember("events") &&

@@ -368,7 +368,7 @@ const std::set<std::string>& allowed_top_keys()
     static const std::set<std::string> keys = {
         "profile", "device_id", "video_codec", "audio_codec",
         "sensor", "audio", "streams", "record", "webrtc",
-        "signaling", "push", "web", "events",
+        "signaling", "push", "web", "onvif", "gb28181", "events",
     };
     return keys;
 }
@@ -426,6 +426,18 @@ const std::set<std::string>* allowed_children(const std::string& path)
     static const std::set<std::string> web = {
         "enable", "port", "www", "user", "password",
     };
+    static const std::set<std::string> onvif = {
+        "enable", "user", "password", "manufacturer", "model",
+        "firmware_version", "serial_number", "hardware_id", "hostname",
+        "scopes", "streams", "default_width", "default_height",
+        "default_fps", "default_bitrate_kbps", "discovery",
+    };
+    static const std::set<std::string> gb28181 = {
+        "enable", "device_id", "channel_id", "server_id", "server_addr",
+        "server_port", "local_port", "domain", "user", "password",
+        "device_name", "manufacturer", "model", "app", "stream",
+        "keepalive_sec", "expires", "rtp_port_min", "rtp_port_max",
+    };
     static const std::set<std::string> event_item = {
         "name", "type", "polygon", "min_dwell_ms",
         "line_a", "line_b", "direction", "classes",
@@ -449,6 +461,8 @@ const std::set<std::string>* allowed_children(const std::string& path)
     if (path == "signaling.engine") return &signaling_engine;
     if (path == "push") return &push;
     if (path == "web") return &web;
+    if (path == "onvif") return &onvif;
+    if (path == "gb28181") return &gb28181;
     if (path == "events") return &event_item;
     if (path == "events[]") return &event_item;
     return &empty;

@@ -63,6 +63,7 @@ const char* reason_phrase(int status)
     case 200: return "OK";
     case 204: return "No Content";
     case 400: return "Bad Request";
+    case 302: return "Found";
     case 401: return "Unauthorized";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
@@ -265,19 +266,19 @@ bool HttpServer::handle_connection(int fd)
     req.body = std::move(body);
 
     HttpResponse resp;
-    bool handled = false;
-    if (req.path.rfind("/api/", 0) == 0 || req.path == "/api") {
-        handled = api_ ? api_(req, resp) : false;
-        if (!handled) {
+    const bool is_api = req.path.rfind("/api/", 0) == 0 || req.path == "/api";
+    bool handled = api_ ? api_(req, resp) : false;
+    if (!handled) {
+        if (is_api) {
             resp.status = 404;
             resp.body = "{\"code\":-1,\"msg\":\"unknown api\"}";
-        }
-    } else {
-        handled = serve_static(req, resp);
-        if (!handled) {
-            resp.status = 404;
-            resp.content_type = "text/plain; charset=utf-8";
-            resp.body = "not found";
+        } else {
+            handled = serve_static(req, resp);
+            if (!handled) {
+                resp.status = 404;
+                resp.content_type = "text/plain; charset=utf-8";
+                resp.body = "not found";
+            }
         }
     }
 
@@ -286,10 +287,15 @@ bool HttpServer::handle_connection(int fd)
     char head[256];
     std::snprintf(head, sizeof(head),
                   "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
-                  "Connection: close\r\nCache-Control: no-cache\r\n\r\n",
+                  "Connection: close\r\nCache-Control: no-cache\r\n",
                   resp.status, reason_phrase(resp.status),
                   resp.content_type.c_str(), resp.body.size());
     out += head;
+    for (const auto& h : resp.extra_headers) {
+        out += h;
+        out += "\r\n";
+    }
+    out += "\r\n";
     out += resp.body;
     return send_all(fd, out.data(), out.size());
 }

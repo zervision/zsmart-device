@@ -4,7 +4,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 
 namespace zsmart::web {
 
@@ -17,10 +19,17 @@ namespace zsmart::web {
  *                           applied / restarted / need_restart 分类结果
  *   GET  /api/capabilities  设备能力位（驱动前端 cap 门控）
  *   GET  /api/status        运行状态（uptime 等）
+ *   GET  /api/session       当前登录态（免鉴权）
+ *   POST /api/login         校验 web.user/web.password，签发会话 Cookie
+ *   POST /api/logout        注销会话
+ *
+ * 登录态：内存会话 + Cookie（zsmart_sid，HttpOnly）。未登录访问
+ * / 或 /index.html 重定向到 /login.html；已登录访问 /login.html 重定向 /。
+ * 账号密码只在配置文件里维护，管理页不可修改（GET 返回掩码，POST 强制恢复旧值）。
  *
  * 写回只改 runtime_overrides.json（加载优先级最高），不会改写
  * config.json / profiles/ / advanced.json 模板及其注释。
- * user/pass 非空时要求 HTTP Basic 鉴权。
+ * user/pass 非空时要求 Cookie 会话或 HTTP Basic 鉴权。
  */
 class ConfigApi {
 public:
@@ -36,7 +45,19 @@ public:
     bool handle(const HttpRequest& req, HttpResponse& resp);
 
 private:
+    struct Session {
+        std::string user;
+        int64_t expire_ms{0};
+    };
+
     bool auth_ok(const HttpRequest& req) const;
+    bool basic_ok(const HttpRequest& req) const;
+    std::string cookie_sid(const HttpRequest& req) const;
+    bool session_valid(const std::string& sid) const;
+    std::string create_session();
+    void end_session(const std::string& sid);
+    bool handle_login(const HttpRequest& req, HttpResponse& resp);
+    bool handle_logout(const HttpRequest& req, HttpResponse& resp);
     std::string read_config() const;
     bool write_config(const std::string& json, std::string& err) const;
     std::string capabilities_json() const;
@@ -49,6 +70,8 @@ private:
     std::string pass_;
     ApplyHandler apply_handler_;
     int64_t start_ms_{0};
+    mutable std::mutex sessions_mu_;
+    mutable std::unordered_map<std::string, Session> sessions_;
 };
 
 } // namespace zsmart::web
