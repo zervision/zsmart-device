@@ -11,7 +11,7 @@ namespace zsmart::record {
  *
  * 存储模块（zms_storage）是进程内引擎动态加载的模块（RTLD_LOCAL），设备
  * 进程不能直接链接它的符号；控制面统一走引擎自带的 HTTP 接口
- * （zms.ini [ports] http，默认 127.0.0.1:18090）：
+ * （zms.ini [ports] http，默认 0.0.0.0:8080）：
  *   GET /index/api/storage/record/start?channel=<stream>&format=<1|2|3>
  *   GET /index/api/storage/record/stop?channel=<stream>
  * 按当前生效的 RecordConfig 幂等对齐录制任务（enable/stream/format）。
@@ -39,10 +39,13 @@ private:
     bool request(const std::string& path, std::string& body) const;
 
     std::string app_{"live"};
-    int port_{18090};
+    int port_{8080};
     std::string active_channel_;
     int active_format_{0};
 };
+
+/** 读取 zms ini 的 [ports] http 端口；未配置/解析失败返回 -1。 */
+int zms_ini_http_port(const std::string& ini_path);
 
 /**
  * 生成引擎实际使用的 zms 配置：复制 src_ini，并把 JSON 配置映射进若干段：

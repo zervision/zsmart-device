@@ -23,14 +23,48 @@
 
 ## 编译和构建
 
-在 HiSilicon 构建机上交叉编译。需要海思 SDK；zmedia-fusion 与本仓同级（提供 zbase/znet，默认 `../zmedia-fusion/libs`，可用 `-DZSMART_LIBS_ROOT=` 覆盖）。
+支持三种环境：
+
+| 目标 | 命令入口 | 说明 |
+|---|---|---|
+| **ARM（Hi3516CV610 生产固件）** | Linux 主机交叉编译 `./build.sh` | 需要海思 SDK + musl 交叉工具链（`/opt/linux/x86-arm/arm-v01c02-linux-musleabi-gcc`） |
+| **Linux x64（单元测试）** | `cd tests && cmake --preset linux-x64 && cmake --build --preset linux-x64 && ctest --preset linux-x64` | 只测配置/规则等纯逻辑，不依赖海思 SDK |
+| **Windows** | 在 WSL2 中按 Linux 命令执行 | 不支持原生 MSVC 构建（HAL / MPP / 交叉工具链为 Linux） |
+
+### 1) ARM（Hi3516CV610，Linux 主机交叉编译）
+
+依赖：
+- 海思 SDK：`Hi3516CV610_SDK_V1.0.2.0/smp/a7_linux/source`（用 `HISI_SDK_SOURCE` 指定）
+- 同机先构建 `zmedia-fusion` 的 arm32 产物（`../zmedia-fusion/build/arm32`，提供 `libzms/libznet/libzbase.so` 与 `zsignal/zjson` 静态库）
 
 ```bash
-export HISI_SDK_SOURCE=/path/to/Hi3516CV610_SDK/smp/a7_linux/source
-./build.sh
+# 1) 构建媒体引擎 arm32（首次或 media-fusion 有改动时）
+cd ../zmedia-fusion
+cmake --preset linux-arm32-hisi
+cmake --build --preset linux-arm32-hisi
+
+# 2) 构建 zsmart-device
+cd ../zdevice
+export HISI_SDK_SOURCE=/path/to/Hi3516CV610_SDK_V1.0.2.0/smp/a7_linux/source
+cmake --preset linux-arm32-hisi
+cmake --build --preset linux-arm32-hisi -j"$(nproc)"
+# 或直接 ./build.sh（内部同样调用 preset）
 ```
 
-`build.sh` 用 `cmake/hisilicon-musl.cmake` 工具链做 Release 构建到 `build/`，产物 `build/zsmart-device`（arm musl）。
+产物：`build/arm32/zsmart-device`（arm32 musl，strip 后随 bundle 部署）。
+
+### 2) Linux x64（host 单元测试）
+
+```bash
+cd tests
+cmake --preset linux-x64
+cmake --build --preset linux-x64
+ctest --preset linux-x64
+```
+
+### 3) Windows
+
+用 WSL2（Ubuntu）或 Linux 容器，命令与上面完全相同（路径用 `/`）。不建议在 Git Bash / MSYS2 里直接跑 ARM 构建（工具链与 SDK 路径为 Linux 环境）。
 
 ## 运行（板端）
 
@@ -53,7 +87,7 @@ export HISI_SDK_SOURCE=/path/to/Hi3516CV610_SDK/smp/a7_linux/source
 板端需要 `zsmart-device` 与 media-fusion 的 `lib/*.so`、`modules/*.so` 来自**同一次构建**（配置结构体/ABI 必须一致），不要逐文件手工拷贝。用整包脚本一步到位：
 
 ```bash
-# 先构建两仓（zeroo-smart-device ./build.sh；zeroo-media-fusion arm32）
+# 先构建两仓（zdevice ./build.sh；zmedia-fusion: cmake --preset linux-arm32-hisi && cmake --build --preset linux-arm32-hisi）
 bash scripts/deploy_nfs.sh deploy /home/youyan/nfs/zsd   # 成包并整体替换
 bash scripts/deploy_nfs.sh verify /home/youyan/nfs/zsd   # 按 manifest 校验 sha256
 ```

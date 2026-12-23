@@ -26,7 +26,7 @@
 
   "signaling": {
     // ★ 云端 zsignal 信令地址（ws:// 或 wss://）
-    "url": "ws://CHANGE_ME:18090/ws"
+    "url": "ws://CHANGE_ME/ws"
   },
 
   "record": {

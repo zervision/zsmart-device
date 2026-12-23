@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 20, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "linux-arm32-hisi",
+      "displayName": "Hi3516CV610 arm32 musl cross (Release)",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/arm32",
+      "toolchainFile": "${sourceDir}/cmake/hisilicon-musl.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-arm32-hisi",
+      "configurePreset": "linux-arm32-hisi",
+      "jobs": 8
+    }
+  ]
+}

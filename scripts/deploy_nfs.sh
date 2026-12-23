@@ -12,9 +12,9 @@
 #
 # 选项：
 #   --version <v>        包版本（默认时间戳 YYYYMMDD-HHMMSS）
-#   --device <path>      zsmart-device 可执行文件（默认 build/zsmart-device）
+#   --device <path>      zsmart-device 可执行文件（默认 build/arm32/zsmart-device）
 #   --media-bin <dir>    media-fusion arm32 产物目录，含 libzms.so 等与 modules/
-#                        （默认 ../zeroo-media-fusion/build/arm32/bin）
+#                        （默认 ../zmedia-fusion/build/arm32/bin）
 #   --no-strip           不对 zsmart-device 做 strip
 set -euo pipefail
 
@@ -23,13 +23,13 @@ cd "$ROOT"
 
 MEDIA_ROOT="${MEDIA_ROOT:-$ROOT/../zmedia-fusion}"
 VERSION="$(date +%Y%m%d-%H%M%S)"
-DEVICE_BIN="$ROOT/build/zsmart-device"
+DEVICE_BIN="$ROOT/build/arm32/zsmart-device"
 MEDIA_BIN="$MEDIA_ROOT/build/arm32/bin"
 DO_STRIP=1
 
 # 板端实际加载的引擎库（modules/ 下其余模块如 rtmp/rtsp/http_play 云端才用）。
 LIBS=(libzms.so libznet.so libzbase.so)
-MODULES=(libzms_webrtc.so libzms_storage.so libzms_webapi.so libzms_onvif.so libzms_gb28181.so)
+MODULES=(libzms_webrtc.so libzms_storage.so libzms_webapi.so libzms_onvif.so libzms_gb28181.so libzms_rtsp.so)
 
 usage() {
   sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
@@ -126,9 +126,11 @@ fi
 [[ -f "$DEVICE_BIN" ]] || { echo "缺少 $DEVICE_BIN（先运行 ./build.sh）" >&2; exit 1; }
 STAGE="$ROOT/dist/zsd-bundle-$VERSION"
 rm -rf "$STAGE"
-mkdir -p "$STAGE/lib" "$STAGE/modules"
+mkdir -p "$STAGE/lib" "$STAGE/modules" "$STAGE/etc"
 
 install -m 0755 "$DEVICE_BIN" "$STAGE/zsmart-device"
+# 默认引擎基线配置只作为模板下发，不覆盖板端现有 etc/zms.ini（板端配置含现场参数）。
+install -m 0644 "$ROOT/etc/zms.ini" "$STAGE/etc/zms.ini.example"
 for lib in "${LIBS[@]}"; do
   [[ -f "$MEDIA_BIN/$lib" ]] || { echo "缺少 $MEDIA_BIN/$lib（先构建 media-fusion arm32）" >&2; exit 1; }
   install -m 0755 "$MEDIA_BIN/$lib" "$STAGE/lib/$lib"
@@ -167,13 +169,13 @@ closed_rev="$(git_rev "$MEDIA_ROOT/closed")"
     [[ $first -eq 1 ]] || printf ',\n'
     printf '    {"path": "%s", "size": %s, "sha256": "%s"}' "$rel" "$size" "$sha"
     first=0
-  done < <(cd "$STAGE" && find zsmart-device lib modules -type f | sort)
+  done < <(cd "$STAGE" && find zsmart-device lib modules etc -type f | sort)
   printf '\n  ]\n}\n'
 } > "$STAGE/manifest.json"
 
 echo "bundle: $STAGE"
 echo "  version=$VERSION device=$device_rev media=$media_rev closed=$closed_rev"
-(cd "$STAGE" && find zsmart-device lib modules -type f -exec ls -l {} +)
+(cd "$STAGE" && find zsmart-device lib modules etc -type f -exec ls -l {} +)
 
 if [[ "$CMD" == "bundle" ]]; then
   exit 0
@@ -193,8 +195,12 @@ while IFS= read -r rel; do
   mkdir -p "$TARGET/$(dirname "$rel")"
   install -m 0755 "$STAGE/$rel" "$TARGET/$rel.tmp"
   mv -f "$TARGET/$rel.tmp" "$TARGET/$rel"
-done < <(cd "$STAGE" && find zsmart-device lib modules -type f | sort)
+done < <(cd "$STAGE" && find zsmart-device lib modules etc -type f | sort)
 install -m 0644 "$STAGE/manifest.json" "$TARGET/manifest.json"
+if [[ ! -f "$TARGET/etc/zms.ini" ]]; then
+  cp -a "$TARGET/etc/zms.ini.example" "$TARGET/etc/zms.ini"
+  echo "note: 板端缺少 etc/zms.ini，已按示例模板生成（端口/凭据按现场改）"
+fi
 
 echo "deployed to: $TARGET (backup: $BACKUP)"
 cmd_verify "$TARGET"

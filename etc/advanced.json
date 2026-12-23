@@ -41,7 +41,7 @@
     "ca_file": "",
     // 本地流媒体引擎（同进程 zms）：控制地址与本地 RTP-PS 收流端口（仅回环）
     "engine": {
-      "url": "http://127.0.0.1:18090",
+      "url": "http://127.0.0.1:8080",
       "secret": "",
       "app": "live",
       "stream": "main",
@@ -110,7 +110,7 @@
     "keepalive_sec": 60,
     "expires": 3600,
     "rtp_port_min": 40000,
-    "rtp_port_max": 40010
+    "rtp_port_max": 40099
   },
 
   // ── 事件规则：区域入侵（polygon + min_dwell_ms）/ 越界（line_a/line_b + direction）──

@@ -235,7 +235,7 @@ bool parse_signaling_engine(const Json::Value& object, const char* where,
         error = std::string(where) + " must be an object";
         return false;
     }
-    return optional_string(object, where, "url", "http://127.0.0.1:18090",
+    return optional_string(object, where, "url", "http://127.0.0.1:8080",
                            engine.url, error) &&
         optional_string(object, where, "secret", "", engine.secret, error) &&
         optional_string(object, where, "app", "live", engine.app, error) &&
@@ -380,7 +380,7 @@ bool parse_gb28181(const Json::Value& object, const char* where,
         optional_int(object, where, "keepalive_sec", 60, g.keepalive_sec, error) &&
         optional_int(object, where, "expires", 3600, g.expires, error) &&
         optional_int(object, where, "rtp_port_min", 40000, g.rtp_port_min, error) &&
-        optional_int(object, where, "rtp_port_max", 40010, g.rtp_port_max, error);
+        optional_int(object, where, "rtp_port_max", 40099, g.rtp_port_max, error);
 }
 
 bool parse_events(const Json::Value& array, const char* where,

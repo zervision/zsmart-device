@@ -67,6 +67,7 @@ const char* reason_phrase(int status)
     case 401: return "Unauthorized";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
+    case 502: return "Bad Gateway";
     case 500: return "Internal Server Error";
     default:  return "OK";
     }
@@ -265,6 +266,12 @@ bool HttpServer::handle_connection(int fd)
     }
     req.body = std::move(body);
 
+    /* 前缀反代（如 /onvif/* → 引擎 HTTP 8080）：原样透传，不走 API/静态逻辑。 */
+    if (!opts_.proxy.prefix.empty() &&
+        req.path.rfind(opts_.proxy.prefix, 0) == 0) {
+        return proxy_request(fd, req);
+    }
+
     HttpResponse resp;
     const bool is_api = req.path.rfind("/api/", 0) == 0 || req.path == "/api";
     bool handled = api_ ? api_(req, resp) : false;
@@ -298,6 +305,68 @@ bool HttpServer::handle_connection(int fd)
     out += "\r\n";
     out += resp.body;
     return send_all(fd, out.data(), out.size());
+}
+
+bool HttpServer::proxy_request(int fd, const HttpRequest& req)
+{
+    const int up = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (up < 0) {
+        return false;
+    }
+    struct timeval tv {};
+    tv.tv_sec = 5;
+    ::setsockopt(up, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(up, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    struct sockaddr_in addr {};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(opts_.proxy.port));
+    if (::inet_pton(AF_INET, opts_.proxy.host.c_str(), &addr.sin_addr) != 1) {
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    }
+    if (::connect(up, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+        ::close(up);
+        const std::string body = "onvif upstream unavailable";
+        const std::string head =
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            "Content-Length: " + std::to_string(body.size()) +
+            "\r\nConnection: close\r\n\r\n";
+        send_all(fd, head.data(), head.size());
+        send_all(fd, body.data(), body.size());
+        return true;
+    }
+
+    std::string out = req.method + " " + req.path;
+    if (!req.query.empty()) {
+        out += "?" + req.query;
+    }
+    out += " HTTP/1.1\r\n";
+    for (const auto& kv : req.headers) {
+        if (kv.first == "connection" || kv.first == "content-length") {
+            continue;
+        }
+        out += kv.first + ": " + kv.second + "\r\n";
+    }
+    out += "Content-Length: " + std::to_string(req.body.size()) + "\r\n";
+    out += "Connection: close\r\n\r\n";
+    out += req.body;
+
+    if (::send(up, out.data(), out.size(), 0) != static_cast<ssize_t>(out.size())) {
+        ::close(up);
+        return false;
+    }
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::recv(up, buf, sizeof(buf), 0);
+        if (n <= 0) {
+            break;
+        }
+        if (!send_all(fd, buf, static_cast<size_t>(n))) {
+            break;
+        }
+    }
+    ::close(up);
+    return true;
 }
 
 bool HttpServer::serve_static(const HttpRequest& req, HttpResponse& resp)

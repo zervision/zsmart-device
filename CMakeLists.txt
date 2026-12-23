@@ -9,7 +9,7 @@
 #         -DHISI_SDK_SOURCE=<sdk>/smp/a7_linux/source
 #   cmake --build build -j
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 project(zsmart_device LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -22,8 +22,14 @@ set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
 # ---------------------------------------------------------------------------
 set(ZSMART_LIBS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../zmedia-fusion/libs"
     CACHE PATH "zmedia-fusion/libs (含 zbase、znet)")
-set(HISI_SDK_SOURCE
-    "$ENV{HOME}/Hi/hi3516cv610_1020_musl/Hi3516CV610_SDK_V1.0.2.0/smp/a7_linux/source"
+# SDK 路径：优先环境变量 HISI_SDK_SOURCE，其次默认构建机路径。
+if (DEFINED ENV{HISI_SDK_SOURCE} AND NOT "$ENV{HISI_SDK_SOURCE}" STREQUAL "")
+    set(_ZSMART_DEFAULT_HISI_SDK "$ENV{HISI_SDK_SOURCE}")
+else ()
+    set(_ZSMART_DEFAULT_HISI_SDK
+        "$ENV{HOME}/Hi/hi3516cv610_1020_musl/Hi3516CV610_SDK_V1.0.2.0/smp/a7_linux/source")
+endif ()
+set(HISI_SDK_SOURCE "${_ZSMART_DEFAULT_HISI_SDK}"
     CACHE PATH "HiSilicon SDK source tree")
 set(HISI_REL_INC "${HISI_SDK_SOURCE}/out/include" CACHE PATH "MPI include dir")
 set(HISI_REL_LIB "${HISI_SDK_SOURCE}/out/lib" CACHE PATH "MPI library dir")

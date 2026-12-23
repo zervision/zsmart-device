@@ -5,7 +5,7 @@
 #
 # 只测纯逻辑模块（配置加载/分层合并/归一化/校验/旧字段兼容），
 # 被测源码直接取自 ../src，不复制、不 mock 内部实现。
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 project(zsmart_device_tests LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)

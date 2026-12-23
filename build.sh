@@ -18,20 +18,11 @@ if [[ -f /etc/profile ]]; then
   set -u
 fi
 
-BUILD_DIR="${ROOT}/build"
-TOOLCHAIN="${ROOT}/cmake/hisilicon-musl.cmake"
+BUILD_DIR="${ROOT}/build/arm32"
+PRESET="linux-arm32-hisi"
 
-EXTRA=()
-if [[ -n "${HISI_SDK_SOURCE:-}" ]]; then
-  EXTRA+=("-DHISI_SDK_SOURCE=${HISI_SDK_SOURCE}")
-fi
-
-cmake -S "$ROOT" -B "$BUILD_DIR" \
-  -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
-  -DCMAKE_BUILD_TYPE=Release \
-  "${EXTRA[@]}"
-
-cmake --build "$BUILD_DIR" -j"$(nproc)"
+cmake --preset "$PRESET"
+cmake --build --preset "$PRESET" -j"$(nproc)"
 
 echo
 echo "Build OK:"

@@ -63,7 +63,7 @@ struct WebRtcConfig {
 
 /** 本地流媒体引擎（zmedia-fusion）控制参数：按需推流时开启/关闭 WHIP 客户端。 */
 struct SignalingEngineConfig {
-    std::string url{"http://127.0.0.1:18090"};
+    std::string url{"http://127.0.0.1:8080"};
     std::string secret;
     std::string app{"live"};
     std::string stream{"main"};
@@ -151,7 +151,7 @@ struct Gb28181Config {
     int keepalive_sec{60};
     int expires{3600};
     int rtp_port_min{40000};
-    int rtp_port_max{40010};
+    int rtp_port_max{40099};
 };
 
 struct RuntimeConfig {

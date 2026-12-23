@@ -40,10 +40,19 @@ using ApiHandler = std::function<bool(const HttpRequest&, HttpResponse&)>;
  */
 class HttpServer {
 public:
+    /* 前缀反代到本机上游（设备端把 /onvif/* 合并到 80，转发到引擎内嵌 HTTP）。
+     * prefix 为空 = 关闭反代。响应按原始字节透传（状态行/头/体不改写）。 */
+    struct ProxyOptions {
+        std::string prefix;
+        std::string host{"127.0.0.1"};
+        int port{8080};
+    };
+
     struct Options {
         std::string host{"0.0.0.0"};
         int port{80};
         std::string www_root;   /* 静态根目录 */
+        ProxyOptions proxy;
     };
 
     HttpServer(Options opts, ApiHandler api);
@@ -60,6 +69,7 @@ private:
     void run();
     bool handle_connection(int fd);
     bool serve_static(const HttpRequest& req, HttpResponse& resp);
+    bool proxy_request(int fd, const HttpRequest& req);
 
     Options opts_;
     ApiHandler api_;

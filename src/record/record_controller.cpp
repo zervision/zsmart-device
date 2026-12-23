@@ -84,12 +84,17 @@ std::string url_encode_channel(const std::string& s)
 
 } // namespace
 
+int zms_ini_http_port(const std::string& ini_path)
+{
+    return parse_http_port(ini_path);
+}
+
 void RecordController::configure(const std::string& zms_ini_path,
                                  const std::string& app)
 {
     app_ = app.empty() ? std::string("live") : app;
     const int port = parse_http_port(zms_ini_path);
-    port_ = port > 0 ? port : 18090;
+    port_ = port > 0 ? port : 8080;
 }
 
 bool RecordController::request(const std::string& path, std::string& body) const

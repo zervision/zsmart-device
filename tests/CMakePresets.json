@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 20, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "linux-x64",
+      "displayName": "zsmart-device host unit tests (Linux x64)",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/../build/host-tests",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "linux-x64", "configurePreset": "linux-x64", "jobs": 8 }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-x64",
+      "configurePreset": "linux-x64",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

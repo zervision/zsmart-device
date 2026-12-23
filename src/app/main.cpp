@@ -251,6 +251,7 @@ struct WebAdmin {
 };
 
 WebAdmin start_web_admin(const std::string& config_dir,
+                         const std::string& zms_ini,
                          const ipc_mini::config::WebConfig& wcfg,
                          const std::string& effective_json,
                          ipc_mini::config::ConfigApplyHooks apply_hooks)
@@ -275,6 +276,10 @@ WebAdmin start_web_admin(const std::string& config_dir,
     wopts.host = "0.0.0.0";
     wopts.port = wcfg.port;
     wopts.www_root = wcfg.www;
+    /* ONVIF 路径前缀合并到管理台 HTTP 端口：反代到引擎内嵌 HTTP（zms.ini [ports] http）。 */
+    wopts.proxy.prefix = "/onvif/";
+    const int zms_http_port = zsmart::record::zms_ini_http_port(zms_ini);
+    wopts.proxy.port = zms_http_port > 0 ? zms_http_port : 8080;
     zsmart::web::ConfigApi* api = admin.api.get();
     admin.server = std::make_unique<zsmart::web::HttpServer>(
         wopts, [api](const zsmart::web::HttpRequest& req, zsmart::web::HttpResponse& resp) {
@@ -544,7 +549,8 @@ int main(int argc, char** argv)
         };
     }
     WebAdmin web_admin =
-        start_web_admin(config_dir, wcfg, diag.effective_json, std::move(apply_hooks));
+        start_web_admin(config_dir, feed_cfg.zms_config, wcfg, diag.effective_json,
+                        std::move(apply_hooks));
 
     /* 运行期遥测采样（每 5s）：曝光/增益/QP/每帧字节/实测帧率。
      * 调画质（运动模糊/码率）与跨机型对比时看这行，级别 debug。 */
