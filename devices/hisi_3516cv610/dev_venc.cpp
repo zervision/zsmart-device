@@ -139,22 +139,22 @@ namespace hisilicon{namespace dev{
             case OT_VENC_RC_MODE_H264_CBR:
                 if(br) attr.rc_attr.h264_cbr.bit_rate = br;
                 attr.rc_attr.h264_cbr.dst_frame_rate = fr;
-                attr.rc_attr.h264_cbr.gop = fr;
+                attr.rc_attr.h264_cbr.gop = fr * 2; /* 2s GOP */
                 break;
             case OT_VENC_RC_MODE_H264_AVBR:
                 if(br) attr.rc_attr.h264_avbr.max_bit_rate = br;
                 attr.rc_attr.h264_avbr.dst_frame_rate = fr;
-                attr.rc_attr.h264_avbr.gop = fr;
+                attr.rc_attr.h264_avbr.gop = fr * 2; /* 2s GOP */
                 break;
             case OT_VENC_RC_MODE_H265_CBR:
                 if(br) attr.rc_attr.h265_cbr.bit_rate = br;
                 attr.rc_attr.h265_cbr.dst_frame_rate = fr;
-                attr.rc_attr.h265_cbr.gop = fr;
+                attr.rc_attr.h265_cbr.gop = fr * 2; /* 2s GOP */
                 break;
             case OT_VENC_RC_MODE_H265_AVBR:
                 if(br) attr.rc_attr.h265_avbr.max_bit_rate = br;
                 attr.rc_attr.h265_avbr.dst_frame_rate = fr;
-                attr.rc_attr.h265_avbr.gop = fr;
+                attr.rc_attr.h265_avbr.gop = fr * 2; /* 2s GOP */
                 break;
             default:
                 DEV_WRITE_LOG_ERROR("update_rc unsupported rc_mode=%d",(int)attr.rc_attr.rc_mode);
@@ -755,7 +755,9 @@ namespace hisilicon{namespace dev{
         m_venc_chn_attr.venc_attr.pic_height    = m_venc_h;/*the picture height*/
         m_venc_chn_attr.venc_attr.buf_size      = std::min((uint32_t)m_venc_w * m_venc_h  * 3 / 4,H264_MAX_VENC_BUF_SIZE);/*stream buffer size*/
         m_venc_chn_attr.venc_attr.is_by_frame      = TD_TRUE;/*get stream mode is slice mode or frame mode?*/
-        /* 0=baseline（Annex-B/Constrained Baseline，浏览器与 KVS 都最稳）。 */
+        /* 0=baseline（Annex-B/Constrained Baseline）。手机端 P2P 观看的 answer
+         * 只协商 42e01f；改 Main（4d40xx）后浏览器 answer 会拒掉 video m-line
+         * （日志：client answer has no usable video），故保持 baseline。 */
         m_venc_chn_attr.venc_attr.profile = 0;
         m_venc_chn_attr.venc_attr.h264_attr.rcn_ref_share_buf_en = TD_TRUE;
         m_venc_chn_attr.venc_attr.h264_attr.frame_buf_ratio = 75;
@@ -845,7 +847,7 @@ namespace hisilicon{namespace dev{
         :venc_h264(chn,stream,w,h,src_fr,venc_fr,vpss_grp,vpss_chn,svc_enable,src_venc_chn),m_bitrate(bitrate)
     {
         m_venc_chn_attr.rc_attr.rc_mode = OT_VENC_RC_MODE_H264_CBR;
-        m_venc_chn_attr.rc_attr.h264_cbr.gop = m_venc_fr; /*the interval of IFrame*/
+        m_venc_chn_attr.rc_attr.h264_cbr.gop = m_venc_fr * 2; /* 2s GOP（丢包后靠 PLI 立即补 I 帧）*/
         m_venc_chn_attr.rc_attr.h264_cbr.stats_time = 1; /* stream rate statics time(s) */
         m_venc_chn_attr.rc_attr.h264_cbr.src_frame_rate= m_src_fr; /* input (vi) frame rate */
         m_venc_chn_attr.rc_attr.h264_cbr.dst_frame_rate = m_venc_fr; /* target frame rate */
@@ -860,7 +862,7 @@ namespace hisilicon{namespace dev{
         :venc_h264(chn,stream,w,h,src_fr,venc_fr,vpss_grp,vpss_chn,svc_enable,src_venc_chn),m_max_bitrate(max_bitrate)
     {
         m_venc_chn_attr.rc_attr.rc_mode = OT_VENC_RC_MODE_H264_AVBR;
-        m_venc_chn_attr.rc_attr.h264_avbr.gop = m_venc_fr; /*the interval of IFrame*/
+        m_venc_chn_attr.rc_attr.h264_avbr.gop = m_venc_fr * 2; /* 2s GOP（丢包后靠 PLI 立即补 I 帧）*/
         m_venc_chn_attr.rc_attr.h264_avbr.stats_time = 1; /* stream rate statics time(s) */
         m_venc_chn_attr.rc_attr.h264_avbr.src_frame_rate= m_src_fr; /* input (vi) frame rate */
         m_venc_chn_attr.rc_attr.h264_avbr.dst_frame_rate = m_venc_fr; /* target frame rate */
@@ -964,7 +966,7 @@ namespace hisilicon{namespace dev{
         :venc_h265(chn,stream,w,h,src_fr,venc_fr,vpss_grp,vpss_chn,svc_enable,src_venc_chn),m_bitrate(bitrate)
     {
         m_venc_chn_attr.rc_attr.rc_mode = OT_VENC_RC_MODE_H265_CBR;
-        m_venc_chn_attr.rc_attr.h265_cbr.gop = m_venc_fr; /*the interval of IFrame*/
+        m_venc_chn_attr.rc_attr.h265_cbr.gop = m_venc_fr * 2; /* 2s GOP（丢包后靠 PLI 立即补 I 帧）*/
         m_venc_chn_attr.rc_attr.h265_cbr.stats_time = 1; /* stream rate statics time(s) */
         m_venc_chn_attr.rc_attr.h265_cbr.src_frame_rate= m_src_fr; /* input (vi) frame rate */
         m_venc_chn_attr.rc_attr.h265_cbr.dst_frame_rate = m_venc_fr; /* target frame rate */
@@ -979,7 +981,7 @@ namespace hisilicon{namespace dev{
         :venc_h265(chn,stream,w,h,src_fr,venc_fr,vpss_grp,vpss_chn,svc_enable,src_venc_chn),m_max_bitrate(max_bitrate)
     {
         m_venc_chn_attr.rc_attr.rc_mode = OT_VENC_RC_MODE_H265_AVBR;
-        m_venc_chn_attr.rc_attr.h265_avbr.gop = m_venc_fr; /*the interval of IFrame*/
+        m_venc_chn_attr.rc_attr.h265_avbr.gop = m_venc_fr * 2; /* 2s GOP（丢包后靠 PLI 立即补 I 帧）*/
         m_venc_chn_attr.rc_attr.h265_avbr.stats_time = 1; /* stream rate statics time(s) */
         m_venc_chn_attr.rc_attr.h265_avbr.src_frame_rate= m_src_fr; /* input (vi) frame rate */
         m_venc_chn_attr.rc_attr.h265_avbr.dst_frame_rate = m_venc_fr; /* target frame rate */

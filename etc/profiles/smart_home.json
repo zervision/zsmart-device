@@ -2,8 +2,8 @@
 // 场景配置 · smart_home（智能家居推荐）
 //
 // 推荐标准（智能家居：最省带宽 / 存储）：
-//   主码流  1920x1080@15  H265_CBR  1200 kbps
-//   子码流  1280x720@15   H265       512 kbps（继承主码流编码）
+//   主码流  1920x1080@15  H265_AVBR 2048 kbps
+//   子码流  1280x720@15   H265      512 kbps（继承主码流编码）
 //   音频    G711U（带宽最省）
 //   录像    默认关闭（按需在管理台 / config.json 打开）
 //   AI      YOLOv8 按需启动（有事件时才推理）
@@ -37,15 +37,16 @@
   // ── 码流 ─────────────────────────────────────────────────────────────────
   "streams": {
     "main": {
-      // 主码流：智能家居标准 1920x1080@15 H265 1200 kbps
+      // 主码流：智能家居 1920x1080@15 H265 AVBR 2048 kbps
       "enable": true,
       "start": "boot",             // boot=开机即出流 | on_demand=按需
       "encoder": {
-        // mode 由 video_codec 派生（H265_CBR）
+        // mode 由 video_codec + rc_mode 派生（H265_AVBR）
+        "rc_mode": "avbr",
         "width": 1920,
         "height": 1080,
         "fps": 15,
-        "bitrate_kbps": 1200,
+        "bitrate_kbps": 2048,
         "svc": false
       },
       "osd": { "enable": true, "x": 32, "y": 32, "font_size": 32 }
@@ -55,6 +56,7 @@
       "enable": true,
       "start": "on_demand",
       "encoder": {
+        "rc_mode": "avbr",
         "width": 1280,
         "height": 720,
         "fps": 15,
