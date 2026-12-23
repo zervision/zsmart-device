@@ -467,9 +467,7 @@ int main(int argc, char** argv)
     std::printf("[zsmart] start ok — running\n");
     std::fflush(stdout);
 
-    /* 关键帧闭环：收到 PLI（观看端丢包/加入）→ 编码器动态 IDR，不回放旧 GOP。
-     * 对齐 ipc-mini（KVS disable_twcc=true）：不做发送侧带宽估计，不把
-     * TWCC/GCC 的建议码率写回编码器（这条闭环之前会把主码流打到 300kbps）。 */
+    /* 关键帧闭环：收到 PLI（观看端丢包/加入）→ 编码器动态 IDR，不回放旧 GOP。 */
     if (app.device() && feed_cfg.stream_id >= 0) {
         const std::string cb_app = feed_cfg.app;
         const std::string cb_stream = feed_cfg.stream;

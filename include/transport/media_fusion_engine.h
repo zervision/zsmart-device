@@ -88,10 +88,8 @@ public:
     /** 设置 P2P 事件回调（引擎线程触发，回调内不要阻塞）。 */
     void set_p2p_callbacks(P2PCallbacks cbs);
 
-    /* ── 媒体反馈（TWCC/GCC 动态码率、PLI 关键帧请求）：引擎 poller 线程触发 ── */
+    /* ── 媒体反馈（PLI 关键帧请求）：引擎 poller 线程触发 ── */
     struct MediaCallbacks {
-        /** 参数：app, stream, 建议编码码率 bps */
-        std::function<void(const std::string&, const std::string&, uint32_t)> on_target_bitrate;
         /** 参数：app, stream */
         std::function<void(const std::string&, const std::string&)> on_keyframe_request;
     };
@@ -121,8 +119,6 @@ private:
                                   const char* peer, const char* sdp_frag);
     static void p2p_cb_closed(void* user, const char* app, const char* stream, const char* peer,
                               const char* reason);
-    static void media_cb_target_bitrate(void* user, const char* app, const char* stream,
-                                        uint32_t bps);
     static void media_cb_keyframe_request(void* user, const char* app, const char* stream);
 
     Options opts_;

@@ -404,7 +404,7 @@ const std::set<std::string>* allowed_children(const std::string& path)
     };
     static const std::set<std::string> webrtc = {
         "enable", "signaling_url", "signaling_token", "room", "preview",
-        "send_detections", "detections_enable", "disable_twcc",
+        "send_detections", "detections_enable",
         "rolling_buffer_sec", "expected_bitrate_kbps", "max_viewers",
         "ice_servers", "preview_stream_id",
     };

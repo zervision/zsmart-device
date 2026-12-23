@@ -91,17 +91,6 @@ public:
         return -2;
     }
 
-    /**
-     * 动态码率提示（弱网自适应闭环）：在线把指定码流的编码码率调到
-     * bitrate_kbps（保持当前 fps），并刷新内部有效参数；成功返回 true。
-     * 默认不支持。可在引擎回调线程调用，实现方需自行串行化。
-     */
-    virtual bool set_stream_bitrate(int /*channel_id*/, int /*stream_id*/,
-                                    int /*bitrate_kbps*/)
-    {
-        return false;
-    }
-
     /** 抓拍一帧 JPEG 到内存（实现可缓存编码通道）。默认不支持。 */
     virtual bool snapshot_jpeg(int /*channel_id*/, int /*stream_id*/,
                                std::vector<uint8_t>* /*out*/)

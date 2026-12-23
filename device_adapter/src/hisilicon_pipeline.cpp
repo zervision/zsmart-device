@@ -678,33 +678,6 @@ int HisiliconPipeline::set_encoder_params(int channel_id, int stream_id,
     return 0;
 }
 
-bool HisiliconPipeline::set_stream_bitrate(int channel_id, int stream_id,
-                                           int bitrate_kbps)
-{
-    if (channel_id != options_.channel_id || bitrate_kbps <= 0) {
-        return false;
-    }
-    std::lock_guard<std::mutex> lk(apply_mutex_);
-    config::EncodedStreamConfig* sc = nullptr;
-    if (stream_id == 0) {
-        sc = &options_.streams.main;
-    } else if (stream_id == 1) {
-        sc = &options_.streams.sub;
-    }
-    if (!sc || !encoded_channel_) {
-        return false;
-    }
-    const int fps = sc->fps > 0 ? sc->fps : 25;
-    if (bitrate_kbps == sc->bitrate_kbps) {
-        return true;
-    }
-    if (!encoded_channel_->set_encoder_rc(stream_id, bitrate_kbps, fps)) {
-        return false;
-    }
-    sc->bitrate_kbps = bitrate_kbps;
-    return true;
-}
-
 bool HisiliconPipeline::snapshot_jpeg(int channel_id, int stream_id,
                                       std::vector<uint8_t>* out)
 {

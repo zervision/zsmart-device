@@ -16,7 +16,6 @@
     // 房间名：未写时取顶层 device_id
     "preview": "sub",                  // 预览流：main | sub | ai
     "send_detections": true,           // 未启用统一信令时，检测框坐标走 push.detect_* 上报
-    "disable_twcc": true,
     "rolling_buffer_sec": 1,           // 关键帧滚动缓存（秒），0..30
     "expected_bitrate_kbps": 500,
     "max_viewers": 3,                  // 1..3

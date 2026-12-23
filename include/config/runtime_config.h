@@ -55,7 +55,6 @@ struct WebRtcConfig {
     std::string preview{"sub"};
     int preview_stream_id{1};
     bool send_detections{true};
-    bool disable_twcc{true};
     int rolling_buffer_sec{1};
     int expected_bitrate_kbps{1000};
     int max_viewers{3};

@@ -160,8 +160,6 @@ bool parse_webrtc(const Json::Value& object, const char* where,
                          error) ||
         !optional_bool(object, where, "send_detections", true,
                        webrtc.send_detections, error) ||
-        !optional_bool(object, where, "disable_twcc", true,
-                       webrtc.disable_twcc, error) ||
         !optional_int(object, where, "rolling_buffer_sec", 1,
                       webrtc.rolling_buffer_sec, error) ||
         !optional_int(object, where, "expected_bitrate_kbps", 1000,
