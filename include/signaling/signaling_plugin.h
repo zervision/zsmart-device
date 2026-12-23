@@ -20,6 +20,7 @@ namespace zsmart::signaling {
  * 生命周期与 RtpPushPlugin 一致：Application 启动/停止。职责：
  *   - 常驻 WS 连接云端信令服务器（device.hello/welcome、心跳、自动重连）
  *   - stream.start / stream.stop -> IMediaPushBridge 按需启停媒体推流
+ *   - ai.subscribe 订阅开关 -> 按需启停设备 AI 检测流（stream_id=2，on_demand 模式）
  *   - detection_source 结果 -> zsig_client_send_detect（服务端按订阅转发）
  *   - control.request -> 可选业务处理（未注册时自动回复 unsupported）
  */

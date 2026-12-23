@@ -193,6 +193,47 @@ constexpr td_u32 kVpssSrcFps = 30;
                                (int)m.info.classes[i]);
         }
 
+        /* 与 SDK sample 一致：读出默认通道参数，开启内置跟踪（track_id 稳定），
+         * 阈值沿用 SDK 默认值并打印，便于现场确认。 */
+        ot_aidetect_chn_attr track_attr;
+        memset(&track_attr, 0, sizeof(track_attr));
+        if(ss_mpi_aidetect_get_chn_attr(m.chn, &track_attr) == TD_SUCCESS)
+        {
+            track_attr.track_class_num = 0;
+            for(td_u32 i = 0; i < m.info.class_num && i < (td_u32)OT_AIDETECT_CLASS_BUTT; ++i)
+            {
+                const td_u32 t = track_attr.track_class_num;
+                track_attr.track_class_attr[t].class_type = m.info.classes[i];
+                track_attr.track_class_attr[t].track_en = TD_TRUE;
+                track_attr.track_class_num = t + 1;
+            }
+            if(ss_mpi_aidetect_set_chn_attr(m.chn, &track_attr) != TD_SUCCESS)
+            {
+                DEV_WRITE_LOG_WARN("aidetect[%d] set tracking attr failed", (int)index);
+            }
+        }
+        /* 阈值/跟踪保持：降低阈值提升召回，track_miss_frame_num 让目标短暂漏检时
+         * 框不立即消失（5fps 下 15 帧≈3 秒），解决框闪烁问题。 */
+        ot_aidetect_chn_param chn_param;
+        memset(&chn_param, 0, sizeof(chn_param));
+        if(ss_mpi_aidetect_get_chn_param(m.chn, &chn_param) == TD_SUCCESS)
+        {
+            constexpr td_float kDetectThreshold = 0.30f;
+            constexpr td_u32 kTrackMissFrames = 15;
+            for(td_u32 i = 0; i < chn_param.detect_threshold_num; ++i)
+            {
+                DEV_WRITE_LOG_INFO("aidetect[%d] threshold class=%d default=%.2f", (int)index,
+                                   (int)chn_param.detect_threshold[i].class_type,
+                                   chn_param.detect_threshold[i].detect_threshold);
+                chn_param.detect_threshold[i].detect_threshold = kDetectThreshold;
+                chn_param.detect_threshold[i].track_miss_frame_num = kTrackMissFrames;
+            }
+            if(ss_mpi_aidetect_set_chn_param(m.chn, &chn_param) != TD_SUCCESS)
+            {
+                DEV_WRITE_LOG_WARN("aidetect[%d] set chn param failed", (int)index);
+            }
+        }
+
         init_result(m);
 
         memset(&m.vpss_attr, 0, sizeof(m.vpss_attr));
@@ -620,7 +661,7 @@ constexpr td_u32 kVpssSrcFps = 30;
         /* 参考坐标系 = 主模型输入分辨率；其它模型结果按比例归一后换算到该坐标系。 */
         const td_u32 ref_w = m_models[0].info.size.width;
         const td_u32 ref_h = m_models[0].info.size.height;
-        ipc_mini::util::check_interval ci;
+        std::vector<ipc_mini::util::check_interval> log_ci(m_models.size());
 
         while(m_is_start)
         {
@@ -651,6 +692,30 @@ constexpr td_u32 kVpssSrcFps = 30;
                 else
                 {
                     DEV_WRITE_LOG_ERROR("ss_mpi_aidetect_process[%d] failed with %#x", (int)m.chn, ret);
+                }
+                /* 每 5 秒输出一次各模型原始目标数，确认检测是否在跑（info 级别）。 */
+                if(log_ci[i].interval() >= 5000)
+                {
+                    td_u32 objs = 0;
+                    for(td_u32 c = 0; c < m.result.class_num; ++c)
+                    {
+                        objs += m.result.object_class[c].object_num;
+                    }
+                    DEV_WRITE_LOG_INFO("aidetect[%d] frame=%ux%u objects=%u", (int)m.chn,
+                                       frame.video_frame.width, frame.video_frame.height,
+                                       objs);
+                    for(td_u32 c = 0; c < m.result.class_num; ++c)
+                    {
+                        for(td_u32 j = 0; j < m.result.object_class[c].object_num; ++j)
+                        {
+                            const auto& o = m.result.object_class[c].objects[j];
+                            DEV_WRITE_LOG_DEBUG(
+                                "aidetect[%d] cls=%d conf=%.2f track=%u status=%d",
+                                (int)m.chn, (int)m.result.object_class[c].class_type,
+                                o.detect_confidence, o.track_id, (int)o.track_status);
+                        }
+                    }
+                    log_ci[i].set_beg();
                 }
                 if(i == 0)
                 {
@@ -686,7 +751,7 @@ constexpr td_u32 kVpssSrcFps = 30;
                 usleep(5000);
             }
         }
-        (void)ci;
+
     }
 
 }}//namespace

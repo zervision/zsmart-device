@@ -1,4 +1,6 @@
 #include "signaling/signaling_plugin.h"
+#include "core/device_pipeline.h"
+#include "config/stream_config.h"
 
 #include "media/detection.h"
 
@@ -71,8 +73,14 @@ void SignalingPlugin::cb_ai_subscribe(void* user, const char* stream, int enable
         return;
     }
     self->ai_subscribed_.store(enabled ? 1 : 0);
-    zn_info("[signaling] ai.subscribe stream=%s enabled=%d", stream ? stream : "",
-            enabled ? 1 : 0);
+    /* 观看端订阅/退订检测框时按需启停 AI 检测流（streams.ai.start=on_demand）。 */
+    const int ai_stream_id = ipc_mini::config::stream_id_from_name("ai");
+    bool ai_started = true;
+    if (self->context_.device && ai_stream_id >= 0) {
+        ai_started = self->context_.device->set_stream_active(0, ai_stream_id, enabled != 0);
+    }
+    zn_info("[signaling] ai.subscribe stream=%s enabled=%d ai_stream=%s", stream ? stream : "",
+            enabled ? 1 : 0, ai_started ? "ok" : "unavailable");
 }
 
 void SignalingPlugin::cb_turn_credentials(void* user, const char* username, const char* password,
