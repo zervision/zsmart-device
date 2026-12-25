@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -20,6 +21,10 @@ namespace {
 constexpr size_t kMaxHeader = 16 * 1024;
 constexpr size_t kMaxBody = 256 * 1024;
 constexpr size_t kMaxStaticFile = 8 * 1024 * 1024;
+/* 并发处理连接的工作线程数（ONVIF 平台会连续发多条 SOAP 请求，单线程会被慢连接卡死）。 */
+constexpr size_t kWorkerThreads = 4;
+/* 待处理连接队列上限；超出直接关闭新连接。 */
+constexpr size_t kMaxPendingConns = 32;
 
 std::string lower(std::string s)
 {
@@ -128,6 +133,63 @@ bool parse_request(const std::string& head, HttpRequest& req)
     return true;
 }
 
+/* 解析上游响应头里的 Content-Length / Transfer-Encoding（大小写不敏感）。 */
+void parse_upstream_headers(const std::string& head, bool& has_len, size_t& content_len,
+                            bool& chunked)
+{
+    has_len = false;
+    content_len = 0;
+    chunked = false;
+    std::istringstream ss(head);
+    std::string line;
+    std::getline(ss, line); /* 状态行 */
+    while (std::getline(ss, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos) {
+            continue;
+        }
+        const std::string key = lower(trim(line.substr(0, colon)));
+        const std::string val = lower(trim(line.substr(colon + 1)));
+        if (key == "content-length") {
+            content_len = static_cast<size_t>(std::strtoul(val.c_str(), nullptr, 10));
+            has_len = true;
+        } else if (key == "transfer-encoding" && val.find("chunked") != std::string::npos) {
+            chunked = true;
+        }
+    }
+}
+
+/* chunked 响应体是否已完整（含结尾 0 块与可选 trailer）。 */
+bool chunked_complete(const std::string& body)
+{
+    size_t off = 0;
+    for (;;) {
+        const size_t eol = body.find("\r\n", off);
+        if (eol == std::string::npos) {
+            return false;
+        }
+        const std::string size_line = body.substr(off, eol - off);
+        char* endp = nullptr;
+        const unsigned long sz = std::strtoul(size_line.c_str(), &endp, 16);
+        if (endp == size_line.c_str()) {
+            return false;
+        }
+        off = eol + 2;
+        if (sz == 0) {
+            /* 0 块后是可选 trailer，以空行结束 */
+            return body.find("\r\n\r\n", eol) != std::string::npos ||
+                   (off + 2 <= body.size() && body.compare(off, 2, "\r\n") == 0);
+        }
+        if (body.size() < off + sz + 2) {
+            return false;
+        }
+        off += sz + 2;
+    }
+}
+
 } // namespace
 
 HttpServer::HttpServer(Options opts, ApiHandler api)
@@ -175,6 +237,10 @@ bool HttpServer::start()
         return false;
     }
     running_.store(true);
+    stopping_ = false;
+    for (size_t i = 0; i < kWorkerThreads; ++i) {
+        workers_.emplace_back([this] { worker_loop(); });
+    }
     thread_ = std::thread([this] { run(); });
     zn_info("[web] listening on %s:%d www=%s", opts_.host.c_str(), opts_.port,
             opts_.www_root.c_str());
@@ -194,6 +260,24 @@ void HttpServer::stop()
     if (thread_.joinable()) {
         thread_.join();
     }
+    {
+        std::lock_guard<std::mutex> lk(queue_mu_);
+        stopping_ = true;
+    }
+    queue_cv_.notify_all();
+    for (auto& w : workers_) {
+        if (w.joinable()) {
+            w.join();
+        }
+    }
+    workers_.clear();
+    {
+        std::lock_guard<std::mutex> lk(queue_mu_);
+        for (int fd : conn_queue_) {
+            ::close(fd);
+        }
+        conn_queue_.clear();
+    }
     zn_info("[web] stopped");
 }
 
@@ -209,6 +293,34 @@ void HttpServer::run()
                 break;
             }
             continue;
+        }
+        {
+            std::lock_guard<std::mutex> lk(queue_mu_);
+            if (conn_queue_.size() >= kMaxPendingConns) {
+                ::close(fd);
+                continue;
+            }
+            conn_queue_.push_back(fd);
+        }
+        queue_cv_.notify_one();
+    }
+}
+
+void HttpServer::worker_loop()
+{
+    for (;;) {
+        int fd = -1;
+        {
+            std::unique_lock<std::mutex> lk(queue_mu_);
+            queue_cv_.wait(lk, [this] { return stopping_ || !conn_queue_.empty(); });
+            if (conn_queue_.empty()) {
+                if (stopping_) {
+                    return;
+                }
+                continue;
+            }
+            fd = conn_queue_.front();
+            conn_queue_.pop_front();
         }
         struct timeval tv {};
         tv.tv_sec = 5;
@@ -355,14 +467,47 @@ bool HttpServer::proxy_request(int fd, const HttpRequest& req)
         ::close(up);
         return false;
     }
+    /* 按上游响应头判断响应结束（Content-Length / chunked），不能等上游关连接：
+     * 引擎 HTTP 响应带 Connection: close 但连接由客户端关闭，等关闭会白等 5s 超时。 */
     char buf[4096];
+    std::string resp;
+    resp.reserve(4096);
+    size_t head_end = std::string::npos;
+    bool has_len = false;
+    size_t content_len = 0;
+    bool chunked = false;
+    bool done = false;
+    const bool head_only = (req.method == "HEAD");
     for (;;) {
         const ssize_t n = ::recv(up, buf, sizeof(buf), 0);
         if (n <= 0) {
             break;
         }
+        resp.append(buf, static_cast<size_t>(n));
         if (!send_all(fd, buf, static_cast<size_t>(n))) {
             break;
+        }
+        if (head_end == std::string::npos) {
+            head_end = resp.find("\r\n\r\n");
+            if (head_end == std::string::npos) {
+                continue;
+            }
+            parse_upstream_headers(resp.substr(0, head_end), has_len, content_len, chunked);
+            if (head_only) {
+                done = true;
+            }
+        }
+        if (done) {
+            break;
+        }
+        if (chunked) {
+            if (chunked_complete(resp.substr(head_end + 4))) {
+                done = true;
+            }
+        } else if (has_len) {
+            if (resp.size() - (head_end + 4) >= content_len) {
+                done = true;
+            }
         }
     }
     ::close(up);

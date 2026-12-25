@@ -1,8 +1,11 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -35,8 +38,9 @@ struct HttpResponse {
 using ApiHandler = std::function<bool(const HttpRequest&, HttpResponse&)>;
 
 /**
- * 极简内嵌 HTTP 服务器（单线程顺序处理，Connection: close）。
- * 面向设备本地管理台：并发极低、内存占用小（无 per-request 线程）。
+ * 极简内嵌 HTTP 服务器（固定小线程池并发处理，Connection: close）。
+ * 面向设备本地管理台 + ONVIF 反代：并发低，但单个慢连接（如上游反代等待）
+ * 不能阻塞其它请求（标准 ONVIF 平台会连续发多条 SOAP 请求）。
  */
 class HttpServer {
 public:
@@ -67,6 +71,7 @@ public:
 
 private:
     void run();
+    void worker_loop();
     bool handle_connection(int fd);
     bool serve_static(const HttpRequest& req, HttpResponse& resp);
     bool proxy_request(int fd, const HttpRequest& req);
@@ -76,6 +81,13 @@ private:
     int listen_fd_{-1};
     std::atomic<bool> running_{false};
     std::thread thread_;
+
+    /* 连接分发：accept 线程入队，固定数量工作线程处理，避免慢连接阻塞其它请求。 */
+    std::vector<std::thread> workers_;
+    std::deque<int> conn_queue_;
+    std::mutex queue_mu_;
+    std::condition_variable queue_cv_;
+    bool stopping_{false};
 };
 
 } // namespace zsmart::web
