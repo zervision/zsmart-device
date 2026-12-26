@@ -3,41 +3,52 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>zsmart-device 管理台</title>
+  <meta name="theme-color" content="#ffffff" />
+  <title>ZVision · 设备管理台</title>
+  <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">Z</span>
-      <span class="brand-name">ZSMART</span>
+      <img class="brand-logo" src="/brand/logo.svg" alt="ZVision" />
+      <span class="brand-sep"></span>
+      <span class="brand-name">设备管理台</span>
     </div>
-    <nav class="tabs" aria-label="主视图">
-      <button class="tab" id="tabPreview" type="button">预览</button>
-      <button class="tab" id="tabConfig" type="button">配置</button>
-    </nav>
-    <div class="dev" id="devInfo">加载中…</div>
-    <div class="stat" id="statusInfo"></div>
-    <div class="user-box">
-      <span class="user-name" id="userName"></span>
-      <button class="logout" id="logoutBtn" type="button">退出</button>
+    <div class="dev-chip" id="devChip">
+      <span class="dot" id="devDot"></span>
+      <span class="dev-name" id="devName">设备</span>
+      <span class="dev-uptime" id="devUptime"></span>
+    </div>
+    <div class="spacer"></div>
+    <div class="user-menu">
+      <button class="user-btn" id="userBtn" type="button" aria-haspopup="menu" aria-expanded="false">
+        <span class="user-avatar" id="userAvatar"></span>
+        <span class="user-name" id="userName"></span>
+        <svg class="caret" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="user-dropdown" id="userDropdown" role="menu" hidden>
+        <button class="menu-item" id="logoutBtn" type="button" role="menuitem">退出登录</button>
+      </div>
     </div>
   </header>
-  <div class="layout" id="layout">
-    <nav class="sidenav" id="nav" aria-label="配置导航"></nav>
+  <div class="layout">
+    <aside class="sidenav" id="nav" aria-label="导航"></aside>
     <div class="main-col">
       <main class="content" id="content">
         <div class="page-head">
-          <div class="crumb" id="crumb"></div>
-          <h2 id="sectionTitle"></h2>
+          <div>
+            <div class="crumb" id="crumb"></div>
+            <h2 id="sectionTitle"></h2>
+          </div>
+          <div class="page-actions" id="pageActions"></div>
         </div>
         <div id="body" class="page-body"></div>
       </main>
       <div class="savebar" id="savebar" hidden>
-        <div class="save-state" id="saveState">已与设备同步</div>
+        <div class="save-state" id="saveState">有未保存的更改</div>
         <div class="save-actions">
           <button class="ghost" id="revertBtn" type="button">放弃更改</button>
-          <button class="ghost" id="reloadBtn" type="button">重新加载</button>
           <button class="primary" id="saveBtn" type="button">保存</button>
         </div>
       </div>

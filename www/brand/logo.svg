@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 78" role="img" aria-label="ZVision">
+  <g fill="none" stroke="#0D1117" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Z -->
+    <path d="M12 18 H38 C46 18 48 25 42 30 L19 40 C12 46 14 52 22 52 H48"/>
+    <!-- V -->
+    <path d="M60 18 L82 52 L104 18"/>
+    <!-- i -->
+    <circle cx="117" cy="15" r="4.2" fill="#0D1117" stroke="none"/>
+    <path d="M117 26 V52"/>
+    <!-- s -->
+    <path d="M146 31 C144 25 130 25 130 33 C130 41 146 37 146 45 C146 53 131 53 129 47"/>
+    <!-- i -->
+    <circle cx="161" cy="15" r="4.2" fill="#0D1117" stroke="none"/>
+    <path d="M161 26 V52"/>
+    <!-- o -->
+    <circle cx="180" cy="39" r="13"/>
+    <!-- n -->
+    <path d="M201 26 V52 M201 36 C201 27 215 27 215 36 V52"/>
+  </g>
+  <path d="M66 64 H214" fill="none" stroke="#E0524B" stroke-width="7" stroke-linecap="round"/>
+</svg>
