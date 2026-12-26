@@ -13,9 +13,12 @@
 #   ./zsdctl.sh status    查看运行状态（PID / 运行时长 / 内存 / 日志大小）
 #   ./zsdctl.sh logs      跟踪日志（Ctrl+C 退出，不影响进程）
 #
+# 日志大小：/tmp 在板端是 UBIFS 根分区（只有 30MB 余量），日志必须封顶。启动时
+# 超上限轮转一次，运行中后台每 60 秒检查，超上限拷贝一份 .1 后清空当前文件。
+#
 # 环境变量：
 #   ZSD_LOG_FILE   日志文件（默认 /tmp/zsmart-device.log）
-#   ZSD_LOG_MAX_MB 启动时日志超过该大小则轮转为 .1（默认 8；0 不轮转）
+#   ZSD_LOG_MAX_MB 日志上限（默认 4；0 不限制）
 #   ZSD_LOG_LEVEL  临时覆盖日志级别（trace|debug|info|warn|error）
 #   ZSD_BIN        可执行文件（默认 <脚本目录>/zsmart-device）
 
@@ -24,7 +27,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BIN="${ZSD_BIN:-$ROOT/zsmart-device}"
 LOG_FILE="${ZSD_LOG_FILE:-/tmp/zsmart-device.log}"
-LOG_MAX_MB="${ZSD_LOG_MAX_MB:-8}"
+LOG_MAX_MB="${ZSD_LOG_MAX_MB:-4}"
 PID_FILE="${ZSD_PID_FILE:-/tmp/zsmart-device.pid}"
 
 is_running() {
@@ -34,14 +37,34 @@ is_running() {
     kill -0 "$pid" 2>/dev/null
 }
 
+log_size_kb() {
+    du -k "$LOG_FILE" 2>/dev/null | awk '{print $1}'
+}
+
 rotate_log() {
     [ "$LOG_MAX_MB" -gt 0 ] || return 0
     [ -f "$LOG_FILE" ] || return 0
-    size_kb="$(du -k "$LOG_FILE" 2>/dev/null | awk '{print $1}')"
+    size_kb="$(log_size_kb)"
     [ -n "$size_kb" ] || size_kb=0
     if [ "$size_kb" -ge $((LOG_MAX_MB * 1024)) ]; then
         mv -f "$LOG_FILE" "$LOG_FILE.1"
     fi
+}
+
+# 运行中日志守护：进程以 O_APPEND 打开日志，拷贝一份 .1 后清空即可原地轮转。
+watch_log_size() {
+    [ "$LOG_MAX_MB" -gt 0 ] || return 0
+    (
+        while kill -0 "$1" 2>/dev/null; do
+            sleep 60
+            size_kb="$(log_size_kb)"
+            [ -n "$size_kb" ] || size_kb=0
+            if [ "$size_kb" -ge $((LOG_MAX_MB * 1024)) ]; then
+                cp -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null
+                : >"$LOG_FILE" 2>/dev/null
+            fi
+        done
+    ) &
 }
 
 cmd_start() {
@@ -66,6 +89,7 @@ cmd_start() {
     echo "$pid" >"$PID_FILE"
     sleep 1
     if kill -0 "$pid" 2>/dev/null; then
+        watch_log_size "$pid"
         echo "zsmart-device 已启动 (pid $pid)"
         echo "  日志: $LOG_FILE"
         return 0
