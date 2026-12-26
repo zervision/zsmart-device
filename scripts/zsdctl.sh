@@ -6,6 +6,10 @@
 # 反过来又制造更多超时日志。本脚本把进程放后台，stdout/stderr 重定向到日志文件，
 # 串口不再被日志淹没；日志文件在本地（默认 /tmp，tmpfs），不往 NFS 写。
 #
+# 守护：start 起的是一层 supervisor 循环（flock 防重复），zsmart-device 意外
+# 退出（崩溃/被 OOM kill）后把退出码/信号与当前内存写进日志，等待 2 秒自动
+# 重启，不再需要人工拉板子。stop 会先停 supervisor 再停子进程。
+#
 # 用法：
 #   ./zsdctl.sh start     后台启动（已在运行则提示）
 #   ./zsdctl.sh stop      停止（先 TERM，10 秒未退出再 KILL）
@@ -17,24 +21,34 @@
 # 超上限轮转一次，运行中后台每 60 秒检查，超上限拷贝一份 .1 后清空当前文件。
 #
 # 环境变量：
-#   ZSD_LOG_FILE   日志文件（默认 /tmp/zsmart-device.log）
-#   ZSD_LOG_MAX_MB 日志上限（默认 4；0 不限制）
-#   ZSD_LOG_LEVEL  临时覆盖日志级别（trace|debug|info|warn|error）
-#   ZSD_BIN        可执行文件（默认 <脚本目录>/zsmart-device）
+#   ZSD_LOG_FILE       日志文件（默认 /tmp/zsmart-device.log）
+#   ZSD_LOG_MAX_MB     日志上限（默认 4；0 不限制）
+#   ZSD_LOG_LEVEL      临时覆盖日志级别（trace|debug|info|warn|error）
+#   ZSD_BIN            可执行文件（默认 <脚本目录>/zsmart-device）
+#   ZSD_RESTART_DELAY  异常退出后重启前等待秒数（默认 2）
 
 set -u
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$ROOT/$(basename "$0")"
 BIN="${ZSD_BIN:-$ROOT/zsmart-device}"
 LOG_FILE="${ZSD_LOG_FILE:-/tmp/zsmart-device.log}"
 LOG_MAX_MB="${ZSD_LOG_MAX_MB:-4}"
 PID_FILE="${ZSD_PID_FILE:-/tmp/zsmart-device.pid}"
+CHILD_PID_FILE="${ZSD_CHILD_PID_FILE:-/tmp/zsmart-device.child.pid}"
+LOCK_FILE="${ZSD_LOCK_FILE:-/tmp/zsmart-device.lock}"
+RESTART_DELAY="${ZSD_RESTART_DELAY:-2}"
+
+file_pid() {
+    [ -f "$1" ] || return 1
+    p="$(cat "$1" 2>/dev/null)"
+    [ -n "$p" ] || return 1
+    kill -0 "$p" 2>/dev/null || return 1
+    echo "$p"
+}
 
 is_running() {
-    [ -f "$PID_FILE" ] || return 1
-    pid="$(cat "$PID_FILE" 2>/dev/null)"
-    [ -n "$pid" ] || return 1
-    kill -0 "$pid" 2>/dev/null
+    file_pid "$PID_FILE" >/dev/null 2>&1
 }
 
 log_size_kb() {
@@ -55,6 +69,7 @@ rotate_log() {
 watch_log_size() {
     [ "$LOG_MAX_MB" -gt 0 ] || return 0
     (
+        exec 9>&- 2>/dev/null
         while kill -0 "$1" 2>/dev/null; do
             sleep 60
             size_kb="$(log_size_kb)"
@@ -65,6 +80,70 @@ watch_log_size() {
             fi
         done
     ) &
+}
+
+zsd_note() {
+    printf '[%s] [zsdctl] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+}
+
+stop_child() {
+    cpid="$(cat "$CHILD_PID_FILE" 2>/dev/null)"
+    [ -n "$cpid" ] || return 0
+    kill -0 "$cpid" 2>/dev/null || { rm -f "$CHILD_PID_FILE"; return 0; }
+    kill -TERM "$cpid" 2>/dev/null
+    i=0
+    while [ "$i" -lt 10 ]; do
+        kill -0 "$cpid" 2>/dev/null || break
+        sleep 1
+        i=$((i + 1))
+    done
+    if kill -0 "$cpid" 2>/dev/null; then
+        zsd_note "子进程 $cpid 10 秒未退出，强制结束 (KILL)"
+        kill -KILL "$cpid" 2>/dev/null
+        sleep 1
+    fi
+}
+
+# supervisor 主循环（由 start 以独立会话后台启动）：拉起子进程、等它退出、
+# 记录原因与当时内存后延时重启；收到 TERM/INT 时停掉子进程并退出。
+supervise_loop() {
+    STOPPING=0
+
+    # 防重复：并发 start 或残留 supervisor 时后来者直接退出（锁随进程退出释放）。
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>"$LOCK_FILE" || true
+        flock -n 9 || return 0
+    fi
+
+    trap 'STOPPING=1; stop_child' TERM INT
+    sleep 1
+    echo "$$" >"$PID_FILE"
+    watch_log_size "$$"
+    cd "$ROOT" || return 1
+
+    while :; do
+        [ "$STOPPING" = 1 ] && break
+        "$BIN" >>"$LOG_FILE" 2>&1 </dev/null 9>&- &
+        cpid=$!
+        echo "$cpid" >"$CHILD_PID_FILE"
+        wait "$cpid"
+        rc=$?
+        rm -f "$CHILD_PID_FILE"
+        [ "$STOPPING" = 1 ] && break
+        if [ "$rc" -gt 128 ]; then
+            why="signal $((rc - 128))"
+        else
+            why="exit code $rc"
+        fi
+        mem="$(awk '/^MemAvailable:/ {print $2 " kB free"}' /proc/meminfo 2>/dev/null)"
+        zsd_note "zsmart-device 退出 (${why}${mem:+, $mem})，${RESTART_DELAY} 秒后重启"
+        # 可被 TERM 中断的等待：sleep 挂后台再 wait，trap 才能在等待中立即生效。
+        sleep "$RESTART_DELAY" &
+        sp=$!
+        wait "$sp"
+        kill "$sp" 2>/dev/null
+    done
+    rm -f "$CHILD_PID_FILE" "$PID_FILE"
 }
 
 cmd_start() {
@@ -78,30 +157,43 @@ cmd_start() {
     if [ -n "${ZSD_LOG_LEVEL:-}" ]; then
         export ZMS_LOG_LEVEL="$ZSD_LOG_LEVEL"
     fi
-    cd "$ROOT" || return 1
+    export ZSD_BIN="$BIN" ZSD_LOG_FILE="$LOG_FILE" ZSD_LOG_MAX_MB="$LOG_MAX_MB" \
+        ZSD_PID_FILE="$PID_FILE" ZSD_CHILD_PID_FILE="$CHILD_PID_FILE" \
+        ZSD_LOCK_FILE="$LOCK_FILE" ZSD_RESTART_DELAY="$RESTART_DELAY"
     # 脱离终端后台运行；stdin/stdout/stderr 全部指向日志文件，不再占用串口。
     if command -v setsid >/dev/null 2>&1; then
-        setsid "$BIN" >>"$LOG_FILE" 2>&1 </dev/null &
+        setsid sh "$SCRIPT" __supervise >>"$LOG_FILE" 2>&1 </dev/null &
     else
-        nohup "$BIN" >>"$LOG_FILE" 2>&1 </dev/null &
+        nohup sh "$SCRIPT" __supervise >>"$LOG_FILE" 2>&1 </dev/null &
     fi
     pid=$!
     echo "$pid" >"$PID_FILE"
-    sleep 1
+    sleep 2
     if kill -0 "$pid" 2>/dev/null; then
-        watch_log_size "$pid"
-        echo "zsmart-device 已启动 (pid $pid)"
+        cpid="$(cat "$CHILD_PID_FILE" 2>/dev/null)"
+        echo "zsmart-device 已启动 (supervisor pid $pid${cpid:+, 进程 pid $cpid})"
         echo "  日志: $LOG_FILE"
+        return 0
+    fi
+    if is_running; then
+        echo "zsmart-device 已在运行 (pid $(cat "$PID_FILE"))"
         return 0
     fi
     echo "启动失败，最近日志：" >&2
     tail -n 20 "$LOG_FILE" >&2
-    rm -f "$PID_FILE"
+    rm -f "$PID_FILE" "$CHILD_PID_FILE"
     return 1
 }
 
 cmd_stop() {
     if ! is_running; then
+        # supervisor 已不在但子进程可能残留（被 KILL -9 过）：一并清掉
+        if [ -f "$CHILD_PID_FILE" ]; then
+            stop_child
+            rm -f "$CHILD_PID_FILE"
+            echo "zsmart-device 已停止（清理残留子进程）"
+            return 0
+        fi
         echo "zsmart-device 未运行"
         rm -f "$PID_FILE"
         return 0
@@ -119,7 +211,9 @@ cmd_stop() {
         kill -KILL "$pid" 2>/dev/null
         sleep 1
     fi
-    rm -f "$PID_FILE"
+    # supervisor 没来得及收尾时兜底清掉子进程
+    stop_child
+    rm -f "$PID_FILE" "$CHILD_PID_FILE"
     echo "zsmart-device 已停止"
 }
 
@@ -129,19 +223,25 @@ cmd_status() {
         return 3
     fi
     pid="$(cat "$PID_FILE")"
-    echo "运行中 (pid $pid)"
-    if [ -r "/proc/$pid/status" ]; then
-        grep -E "VmRSS|Threads" "/proc/$pid/status" | sed 's/^/  /'
-    fi
-    if [ -r "/proc/$pid/stat" ]; then
-        start_ticks="$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)"
-        up_ticks="$(cut -d. -f1 /proc/uptime)"
-        hz="$(getconf CLK_TCK 2>/dev/null || echo 100)"
-        if [ -n "$start_ticks" ]; then
-            secs=$((up_ticks - start_ticks / hz))
-            [ "$secs" -lt 0 ] && secs=0
-            echo "  运行时长: $((secs / 3600))h$((secs % 3600 / 60))m"
+    echo "运行中 (supervisor pid $pid)"
+    cpid="$(cat "$CHILD_PID_FILE" 2>/dev/null)"
+    if [ -n "$cpid" ] && kill -0 "$cpid" 2>/dev/null; then
+        echo "  进程 pid $cpid"
+        if [ -r "/proc/$cpid/status" ]; then
+            grep -E "VmRSS|Threads" "/proc/$cpid/status" | sed 's/^/  /'
         fi
+        if [ -r "/proc/$cpid/stat" ]; then
+            start_ticks="$(awk '{print $22}' "/proc/$cpid/stat" 2>/dev/null)"
+            up_ticks="$(cut -d. -f1 /proc/uptime)"
+            hz="$(getconf CLK_TCK 2>/dev/null || echo 100)"
+            if [ -n "$start_ticks" ]; then
+                secs=$((up_ticks - start_ticks / hz))
+                [ "$secs" -lt 0 ] && secs=0
+                echo "  运行时长: $((secs / 3600))h$((secs % 3600 / 60))m"
+            fi
+        fi
+    else
+        echo "  进程重启中"
     fi
     if [ -f "$LOG_FILE" ]; then
         echo "  日志: $LOG_FILE ($(du -h "$LOG_FILE" 2>/dev/null | awk '{print $1}'))"
@@ -159,5 +259,6 @@ case "${1:-}" in
     restart) cmd_stop; cmd_start ;;
     status) cmd_status ;;
     logs) cmd_logs ;;
+    __supervise) supervise_loop ;;
     *) echo "用法: $0 {start|stop|restart|status|logs}"; exit 1 ;;
 esac
