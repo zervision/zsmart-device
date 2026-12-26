@@ -129,6 +129,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/lib" "$STAGE/modules" "$STAGE/etc"
 
 install -m 0755 "$DEVICE_BIN" "$STAGE/zsmart-device"
+install -m 0755 "$ROOT/scripts/zsdctl.sh" "$STAGE/zsdctl.sh"
 # 默认引擎基线配置只作为模板下发，不覆盖板端现有 etc/zms.ini（板端配置含现场参数）。
 install -m 0644 "$ROOT/etc/zms.ini" "$STAGE/etc/zms.ini.example"
 for lib in "${LIBS[@]}"; do
@@ -169,13 +170,13 @@ closed_rev="$(git_rev "$MEDIA_ROOT/closed")"
     [[ $first -eq 1 ]] || printf ',\n'
     printf '    {"path": "%s", "size": %s, "sha256": "%s"}' "$rel" "$size" "$sha"
     first=0
-  done < <(cd "$STAGE" && find zsmart-device lib modules etc -type f | sort)
+  done < <(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc -type f | sort)
   printf '\n  ]\n}\n'
 } > "$STAGE/manifest.json"
 
 echo "bundle: $STAGE"
 echo "  version=$VERSION device=$device_rev media=$media_rev closed=$closed_rev"
-(cd "$STAGE" && find zsmart-device lib modules etc -type f -exec ls -l {} +)
+(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc -type f -exec ls -l {} +)
 
 if [[ "$CMD" == "bundle" ]]; then
   exit 0
@@ -195,7 +196,7 @@ while IFS= read -r rel; do
   mkdir -p "$TARGET/$(dirname "$rel")"
   install -m 0755 "$STAGE/$rel" "$TARGET/$rel.tmp"
   mv -f "$TARGET/$rel.tmp" "$TARGET/$rel"
-done < <(cd "$STAGE" && find zsmart-device lib modules etc -type f | sort)
+done < <(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc -type f | sort)
 install -m 0644 "$STAGE/manifest.json" "$TARGET/manifest.json"
 if [[ ! -f "$TARGET/etc/zms.ini" ]]; then
   cp -a "$TARGET/etc/zms.ini.example" "$TARGET/etc/zms.ini"
@@ -204,4 +205,4 @@ fi
 
 echo "deployed to: $TARGET (backup: $BACKUP)"
 cmd_verify "$TARGET"
-echo "完成：板端需手动重启后生效（重启后日志里应出现 [zsmart] bundle: version=$VERSION ...）"
+echo "完成：板端执行 $TARGET/zsdctl.sh restart 重启生效（重启后日志里应出现 [zsmart] bundle: version=$VERSION ...）"

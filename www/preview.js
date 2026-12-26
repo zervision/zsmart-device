@@ -9,6 +9,9 @@
  *   3. viewer.subscribe 订阅设备发布到云端的流（push.app / push.stream）
  *   4. 优先 P2P 直连（p2p.request → p2p.offer → p2p.answer/candidate），
  *      失败或设备不支持时回退 WHEP（HTTP POST SDP）
+ *
+ * 界面只展示面向用户的状态（连接中 / 实时中 / 等待设备上线 / 重试中）；
+ * 技术日志与链路信息收在右上角「诊断」面板里，默认折叠。
  */
 
 function el(tag, cls, txt) {
@@ -17,6 +20,22 @@ function el(tag, cls, txt) {
   if (txt != null) e.textContent = txt;
   return e;
 }
+
+function svgIcon(paths, size) {
+  const s = size || 18;
+  const span = el('span');
+  span.innerHTML =
+    `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor"` +
+    ` stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+  return span;
+}
+
+const ICON_VOLUME = '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/>';
+const ICON_MUTE = '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>';
+const ICON_EXPAND = '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>';
+const ICON_REFRESH = '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>';
+
+const STREAM_NAMES = { main: '主码流', sub: '子码流', ai: 'AI' };
 
 export function createPlayer(container, config, opts = {}) {
   const webrtc = (config && config.webrtc) || {};
@@ -28,48 +47,101 @@ export function createPlayer(container, config, opts = {}) {
   const room = webrtc.room || '';
 
   /* ── 页面骨架 ── */
-  const card = el('section', 'card preview-card live');
+  const shell = el('div', 'player-shell');
   const stage = el('div', 'player-stage');
   const video = document.createElement('video');
   video.autoplay = true;
   video.muted = true;
   video.playsInline = true;
   video.setAttribute('playsinline', '');
-  video.controls = true;
   stage.appendChild(video);
 
-  const placeholder = el('div', 'player-ph');
-  placeholder.appendChild(el('div', 'ph-icon', '▶'));
-  placeholder.appendChild(el('div', 'ph-title', '实时预览'));
-  const phText = el('div', 'ph-desc', '连接信令中…');
-  placeholder.appendChild(phText);
-  stage.appendChild(placeholder);
+  const center = el('div', 'player-center');
+  const spinner = el('div', 'spinner');
+  const centerText = el('div', 'state-text', '正在连接…');
+  center.appendChild(spinner);
+  center.appendChild(centerText);
+  stage.appendChild(center);
 
-  const pill = el('div', 'player-pill');
+  const top = el('div', 'player-top');
+  const pill = el('div', 'live-pill');
   const pillDot = el('span', 'dot connecting');
-  const pillText = el('span', 'pill-text', '连接中…');
+  const pillText = el('span', 'pill-text', '正在连接…');
   pill.appendChild(pillDot);
   pill.appendChild(pillText);
-  stage.appendChild(pill);
+  top.appendChild(pill);
 
-  const bar = el('div', 'player-bar');
-  const meta = el('div', 'player-meta', `${prefer.app}/${prefer.stream}`);
-  const actions = el('div', 'player-actions');
-  const fsBtn = el('button', 'ghost', '全屏');
+  const diagBtn = el('button', 'diag-toggle', '诊断');
+  diagBtn.type = 'button';
+  diagBtn.setAttribute('aria-expanded', 'false');
+  top.appendChild(diagBtn);
+  stage.appendChild(top);
+
+  const controls = el('div', 'player-controls');
+  const meta = el('div', 'meta', STREAM_NAMES[prefer.stream] || prefer.stream);
+  const actions = el('div', 'actions');
+
+  const muteBtn = el('button', 'ctrl-btn');
+  muteBtn.type = 'button';
+  muteBtn.title = '声音';
+  muteBtn.appendChild(svgIcon(ICON_MUTE));
+  const fsBtn = el('button', 'ctrl-btn');
   fsBtn.type = 'button';
-  const reconnectBtn = el('button', 'ghost', '重新连接');
+  fsBtn.title = '全屏';
+  fsBtn.appendChild(svgIcon(ICON_EXPAND));
+  const reconnectBtn = el('button', 'ctrl-btn with-label');
   reconnectBtn.type = 'button';
+  reconnectBtn.appendChild(svgIcon(ICON_REFRESH, 16));
+  reconnectBtn.appendChild(el('span', 'label', '重连'));
+
+  actions.appendChild(muteBtn);
   actions.appendChild(fsBtn);
   actions.appendChild(reconnectBtn);
-  bar.appendChild(meta);
-  bar.appendChild(actions);
+  controls.appendChild(meta);
+  controls.appendChild(actions);
+  stage.appendChild(controls);
 
-  const logEl = el('div', 'player-log');
+  shell.appendChild(stage);
+  container.appendChild(shell);
 
-  card.appendChild(stage);
-  card.appendChild(bar);
-  card.appendChild(logEl);
-  container.appendChild(card);
+  /* ── 诊断面板（默认折叠） ── */
+  const diag = el('div', 'diag-panel');
+  diag.hidden = true;
+  const diagGrid = el('div', 'diag-grid');
+  const diagRows = {};
+  const addDiagRow = (key, label, value) => {
+    const k = el('span', 'k', label);
+    const v = el('span', 'v', value);
+    const cell = el('div');
+    cell.appendChild(k);
+    cell.appendChild(v);
+    diagGrid.appendChild(cell);
+    diagRows[key] = v;
+  };
+  const previewName = STREAM_NAMES[webrtc.preview] || webrtc.preview || '—';
+  addDiagRow('url', '信令地址', webrtc.signaling_url || '（未配置）');
+  addDiagRow('room', '房间', room || '（未配置）');
+  addDiagRow('preview', '预览流', previewName);
+  addDiagRow('mode', '连接方式', '—');
+  diag.appendChild(diagGrid);
+
+  const diagLog = el('pre', 'diag-log');
+  diag.appendChild(diagLog);
+
+  const diagActions = el('div', 'diag-actions');
+  const cfgBtn = el('button', 'ghost', '前往 WebRTC 设置');
+  cfgBtn.type = 'button';
+  cfgBtn.onclick = () => {
+    if (opts.onConfigure) opts.onConfigure();
+  };
+  diagActions.appendChild(cfgBtn);
+  diag.appendChild(diagActions);
+  container.appendChild(diag);
+
+  diagBtn.onclick = () => {
+    diag.hidden = !diag.hidden;
+    diagBtn.setAttribute('aria-expanded', String(!diag.hidden));
+  };
 
   /* ── 状态 ── */
   let alive = true;
@@ -113,17 +185,33 @@ export function createPlayer(container, config, opts = {}) {
   }
   const relayOnly = new URLSearchParams(location.search).get('relay') === '1';
 
+  /* ── 诊断日志 ── */
+  const logLines = [];
   function log(msg, kind) {
     const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-    logEl.textContent = `[${t}] ${msg}`;
-    if (kind === 'err') logEl.classList.add('err');
-    else logEl.classList.remove('err');
+    const line = el('span', kind === 'err' ? 'err' : (kind === 'warn' ? 'warn' : ''), `[${t}] ${msg}\n`);
+    logLines.push(line);
+    if (logLines.length > 200) {
+      const old = logLines.shift();
+      old.remove();
+    }
+    diagLog.appendChild(line);
+    diagLog.scrollTop = diagLog.scrollHeight;
   }
 
-  function setStatus(text, kind) {
+  /* ── 面向用户的状态 ── */
+  function setState(kind, text) {
     pillDot.className = 'dot ' + (kind || 'connecting');
     pillText.textContent = text;
-    phText.textContent = text;
+    pill.className = 'live-pill' + (kind === 'ok' ? ' live' : '');
+    centerText.textContent = text;
+    spinner.hidden = kind !== 'connecting';
+  }
+
+  function setConnMode(mode) {
+    diagRows.mode.textContent = mode === 'p2p'
+      ? 'P2P 直连'
+      : (mode === 'whep' ? '云端转发' : '—');
   }
 
   function showVideo(has) {
@@ -168,12 +256,13 @@ export function createPlayer(container, config, opts = {}) {
     closeWhep();
     subscribedKey = '';
     current = null;
-    setStatus('连接信令中…', 'connecting');
+    setConnMode('');
+    setState('connecting', '正在连接…');
     let sock;
     try {
       sock = new WebSocket(withToken(wsUrl, sigToken));
     } catch (e) {
-      setStatus('信令地址无效', 'err');
+      setState('err', '预览地址无效');
       log('WebSocket 地址无效: ' + e.message, 'err');
       return;
     }
@@ -181,7 +270,6 @@ export function createPlayer(container, config, opts = {}) {
     sock.onopen = () => {
       if (ws !== sock || !alive) return;
       retryMs = 1000;
-      setStatus('信令已连接，查询流…', 'connecting');
       log('信令已连接 ' + wsUrl);
       wsSend('viewer.hello', {});
       wsSend('viewer.list', {});
@@ -203,7 +291,8 @@ export function createPlayer(container, config, opts = {}) {
       closeWhep();
       subscribedKey = '';
       if (!alive) return;
-      setStatus('信令连接断开，重连中…', 'err');
+      setConnMode('');
+      setState('err', '连接中断，正在重试…');
       log('信令连接断开', 'err');
       retryTimer = setTimeout(connect, retryMs);
       retryMs = Math.min(retryMs * 2, 15000);
@@ -254,7 +343,8 @@ export function createPlayer(container, config, opts = {}) {
             closeWhep();
             p2pFailed = false;
             showVideo(false);
-            setStatus('等待设备推流…', 'warn');
+            setConnMode('');
+            setState('warn', '等待设备上线…');
           }
         }
         break;
@@ -315,7 +405,7 @@ export function createPlayer(container, config, opts = {}) {
   function pickAndSubscribe() {
     const s = pickStream();
     if (!s) {
-      setStatus('未发现可用流', 'warn');
+      setState('warn', '等待设备上线…');
       return;
     }
     const key = s.app + '/' + s.stream;
@@ -337,7 +427,7 @@ export function createPlayer(container, config, opts = {}) {
     whepRetries = 0;
     current = { app: s.app, stream: s.stream, state: s.state || '', p2p: !!s.p2p, whepUrl: '', token: sigToken, ticket: '' };
     subscribedKey = key;
-    setStatus('订阅 ' + key + '…', 'connecting');
+    setState('connecting', '正在连接…');
     log('订阅流 ' + key);
     if (!wsSend('viewer.subscribe', { app: s.app, stream: s.stream, aiDetect: false })) {
       log('信令未连接，无法订阅', 'err');
@@ -347,9 +437,8 @@ export function createPlayer(container, config, opts = {}) {
   function updateMeta(s) {
     if (!s && current) s = current;
     if (!s) return;
-    const parts = [`${s.app}/${s.stream}`];
+    const parts = [STREAM_NAMES[s.stream] || `${s.app}/${s.stream}`];
     if (s.codecs && s.codecs.video) parts.push(String(s.codecs.video).toUpperCase());
-    if (s.state) parts.push(s.state === 'pushing' ? '推流中' : s.state);
     meta.textContent = parts.join(' · ');
   }
 
@@ -414,7 +503,7 @@ export function createPlayer(container, config, opts = {}) {
     stage.classList.add('has-video');
   });
   video.addEventListener('waiting', () => {
-    if (video.srcObject) setStatus('缓冲中…', 'warn');
+    if (video.srcObject) setState('warn', '缓冲中…');
   });
 
   /* ── P2P 直连 ── */
@@ -447,7 +536,7 @@ export function createPlayer(container, config, opts = {}) {
       return;
     }
     p2pWaitingOffer = true;
-    setStatus('P2P 请求设备直连…', 'connecting');
+    setState('connecting', '正在连接…');
     log('P2P 请求设备直连 ' + current.app + '/' + current.stream);
     if (!wsSend('p2p.request', { app: current.app, stream: current.stream })) {
       p2pWaitingOffer = false;
@@ -513,7 +602,8 @@ export function createPlayer(container, config, opts = {}) {
     pc.ontrack = (ev) => {
       if (p2pPc !== pc) return;
       attachTrack(ev);
-      setStatus('P2P 播放中', 'ok');
+      setConnMode('p2p');
+      setState('ok', '实时中');
       updateMeta();
     };
     pc.onicecandidate = (ev) => {
@@ -530,7 +620,8 @@ export function createPlayer(container, config, opts = {}) {
       log('P2P 状态: ' + pc.connectionState);
       if (pc.connectionState === 'connected' || pc.connectionState === 'completed') {
         if (p2pTimer) { clearTimeout(p2pTimer); p2pTimer = null; }
-        setStatus('P2P 播放中', 'ok');
+        setConnMode('p2p');
+        setState('ok', '实时中');
       } else if (pc.connectionState === 'failed') {
         log('P2P 连接失败，回退 WHEP', 'warn');
         p2pFailed = true;
@@ -540,7 +631,7 @@ export function createPlayer(container, config, opts = {}) {
     };
 
     try {
-      setStatus('P2P 协商中…', 'connecting');
+      setState('connecting', '正在连接…');
       await pc.setRemoteDescription({ type: 'offer', sdp: p.sdp });
       if (p2pPc !== pc) return;
       flushPendingCands(pc);
@@ -609,17 +700,18 @@ export function createPlayer(container, config, opts = {}) {
   async function startWhep() {
     if (!current || !current.whepUrl || whepPc) return;
     if (!window.RTCPeerConnection) {
-      setStatus('浏览器不支持 WebRTC', 'err');
+      setState('err', '当前浏览器不支持实时预览');
       return;
     }
     const target = fixWhepUrl(current.whepUrl);
     const pc = new window.RTCPeerConnection({ iceServers });
     whepPc = pc;
-    setStatus('WHEP 协商中…', 'connecting');
+    setState('connecting', '正在连接…');
     pc.ontrack = (ev) => {
       if (whepPc !== pc) return;
       attachTrack(ev);
-      setStatus('WHEP 播放中', 'ok');
+      setConnMode('whep');
+      setState('ok', '实时中');
       updateMeta();
     };
     pc.onconnectionstatechange = () => {
@@ -667,7 +759,8 @@ export function createPlayer(container, config, opts = {}) {
       await pc.setRemoteDescription({ type: 'answer', sdp: text });
       if (whepPc !== pc) return;
       whepRetries = 0;
-      setStatus('WHEP 播放中', 'ok');
+      setConnMode('whep');
+      setState('ok', '实时中');
       log('WHEP 协商完成');
     } catch (e) {
       if (whepPc === pc) {
@@ -691,13 +784,18 @@ export function createPlayer(container, config, opts = {}) {
   fsBtn.onclick = () => {
     if (stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
   };
+  muteBtn.onclick = () => {
+    video.muted = !video.muted;
+    muteBtn.innerHTML = '';
+    muteBtn.appendChild(svgIcon(video.muted ? ICON_MUTE : ICON_VOLUME));
+  };
 
   /* ── 启动 ── */
   if (!wsUrl) {
-    setStatus('未配置信令地址', 'err');
-    phText.textContent = '请先在「WebRTC 预览」中填写信令地址并启用。';
+    setState('err', '未配置信令地址');
+    log('未配置信令地址', 'err');
   } else if (!window.RTCPeerConnection) {
-    setStatus('浏览器不支持 WebRTC', 'err');
+    setState('err', '当前浏览器不支持实时预览');
   } else {
     connect();
   }

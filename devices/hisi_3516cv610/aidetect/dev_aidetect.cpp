@@ -693,7 +693,8 @@ constexpr td_u32 kVpssSrcFps = 30;
                 {
                     DEV_WRITE_LOG_ERROR("ss_mpi_aidetect_process[%d] failed with %#x", (int)m.chn, ret);
                 }
-                /* 每 5 秒输出一次各模型原始目标数，确认检测是否在跑（info 级别）。 */
+                /* 每 5 秒一次各模型原始目标数：有目标才记 info（确认检测在跑），
+                 * objects==0 降为 debug——板端串口日志慢，空场景周期日志只增负担。 */
                 if(log_ci[i].interval() >= 5000)
                 {
                     td_u32 objs = 0;
@@ -701,9 +702,17 @@ constexpr td_u32 kVpssSrcFps = 30;
                     {
                         objs += m.result.object_class[c].object_num;
                     }
-                    DEV_WRITE_LOG_INFO("aidetect[%d] frame=%ux%u objects=%u", (int)m.chn,
-                                       frame.video_frame.width, frame.video_frame.height,
-                                       objs);
+                    if(objs > 0)
+                    {
+                        DEV_WRITE_LOG_INFO("aidetect[%d] frame=%ux%u objects=%u", (int)m.chn,
+                                           frame.video_frame.width, frame.video_frame.height,
+                                           objs);
+                    }
+                    else
+                    {
+                        DEV_WRITE_LOG_DEBUG("aidetect[%d] frame=%ux%u objects=0", (int)m.chn,
+                                            frame.video_frame.width, frame.video_frame.height);
+                    }
                     for(td_u32 c = 0; c < m.result.class_num; ++c)
                     {
                         for(td_u32 j = 0; j < m.result.object_class[c].object_num; ++j)

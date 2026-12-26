@@ -1,6 +1,6 @@
 'use strict';
 
-import { PREVIEW, NAV_GROUPS, findSection, configSections } from './schema.js';
+import { PREVIEW, NAV_GROUPS, ICONS, findSection, configSections } from './schema.js';
 import { createPlayer } from './preview.js';
 
 const state = {
@@ -9,9 +9,7 @@ const state = {
   cap: null,         /* /api/capabilities */
   uptime: 0,         /* /api/status uptime_s */
   user: '',          /* 登录账号 */
-  mode: 'preview',   /* 主视图：preview 预览 / config 配置 */
   currentId: PREVIEW.id,
-  lastConfigId: 'device', /* 配置视图上次停留的页面 */
   collapsed: new Set(),   /* 折叠的侧栏分组 id */
   eventsError: '',   /* 事件规则 JSON 编辑器当前错误 */
   controls: [],      /* 当前页面的字段控件集合 */
@@ -40,6 +38,16 @@ function el(tag, cls, txt) {
   return e;
 }
 
+/** 线性图标（innerHTML 来自 schema.js 静态常量）。 */
+function icon(name, size) {
+  const s = size || 18;
+  const span = el('span', 'icon');
+  span.innerHTML =
+    `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor"` +
+    ` stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+  return span;
+}
+
 function fmtUptime(s) {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -66,6 +74,37 @@ async function apiFetch(url, opts) {
   return r;
 }
 
+/* 配置路径 → 用户可读名称（用于保存结果提示） */
+const PATH_LABELS = (() => {
+  const map = { events: '事件规则' };
+  for (const g of NAV_GROUPS) {
+    for (const sec of g.items) {
+      for (const grp of (sec.groups || [])) {
+        for (const f of grp.fields) map[f.p] = f.l;
+      }
+    }
+  }
+  return map;
+})();
+
+const TOP_LABELS = {
+  sensor: '传感器',
+  streams: '码流',
+  audio: '音频',
+  record: '录像',
+  push: '推流',
+  webrtc: 'WebRTC 预览',
+  onvif: 'ONVIF',
+  gb28181: 'GB28181',
+};
+
+function humanPath(p) {
+  if (PATH_LABELS[p]) return PATH_LABELS[p];
+  const top = String(p).split('.')[0];
+  if (TOP_LABELS[top]) return TOP_LABELS[top];
+  return p;
+}
+
 /* ---- 字段校验（DOM 无关，保存前对全量字段复用） ---- */
 function validateField(f, cfg) {
   if (f.dep && !getPath(cfg, f.dep)) {
@@ -86,7 +125,7 @@ function validateField(f, cfg) {
   return '';
 }
 
-/* ---- 字段控件（海康风行式表单：左 label + 右控件） ---- */
+/* ---- 字段控件（左 label + 右控件） ---- */
 function makeField(f) {
   const cfg = state.config;
   const wrap = el('div', 'field' + (f.wide ? ' wide' : ''));
@@ -104,6 +143,8 @@ function makeField(f) {
       errEl.textContent = msg;
       errEl.hidden = false;
       wrap.classList.add('has-error');
+      const adv = wrap.closest('details.adv');
+      if (adv) adv.open = true;
     } else {
       errEl.hidden = true;
       wrap.classList.remove('has-error');
@@ -225,7 +266,7 @@ function makeField(f) {
     return ctl;
   }
 
-  /* 文本 / 数值 */
+  /* 文本 / 数值 / 密码 */
   const box = el('div', 'input-wrap');
   const input = document.createElement('input');
   if (f.t === 'number') {
@@ -240,7 +281,7 @@ function makeField(f) {
       afterChange();
     };
   } else {
-    input.type = 'text';
+    input.type = f.secret ? 'password' : 'text';
     const v = getPath(cfg, f.p);
     input.value = v == null ? '' : String(v);
     input.oninput = () => {
@@ -264,12 +305,10 @@ function refreshDirty() {
   /* 事件 JSON 正在编辑且暂不合法时也算未保存，允许点保存看到错误提示 */
   const dirty = JSON.stringify(state.config) !== state.baseline || !!state.eventsError;
   const bar = document.getElementById('savebar');
-  const saveBtn = document.getElementById('saveBtn');
-  const revertBtn = document.getElementById('revertBtn');
-  bar.classList.toggle('dirty', dirty);
-  document.getElementById('saveState').textContent = dirty ? '有未保存的更改' : '已与设备同步';
-  saveBtn.disabled = !dirty;
-  revertBtn.disabled = !dirty;
+  bar.hidden = !dirty;
+  document.getElementById('saveState').textContent = '有未保存的更改';
+  document.getElementById('saveBtn').disabled = !dirty;
+  document.getElementById('revertBtn').disabled = !dirty;
 }
 
 function afterChange() {
@@ -281,16 +320,34 @@ function afterChange() {
   refreshDirty();
 }
 
-/* ---- 导航（折叠式分组，海康风格） ---- */
+/* ---- 导航（实时预览 + 折叠分组） ---- */
+function makeNavItem(sec, active, gated) {
+  const item = el('div', 'item' + (active ? ' active' : '') + (gated ? ' disabled' : ''));
+  item.appendChild(icon(sec.icon || 'info', 18));
+  item.appendChild(el('span', 'item-label', sec.title));
+  if (gated) {
+    item.appendChild(el('span', 'badge', '不支持'));
+    item.title = '当前设备不支持该功能';
+  } else {
+    item.onclick = () => selectSection(sec.id);
+  }
+  return item;
+}
+
 function renderNav() {
   const nav = document.getElementById('nav');
   nav.innerHTML = '';
+
+  const top = el('div', 'nav-top');
+  top.appendChild(makeNavItem(PREVIEW, state.currentId === PREVIEW.id, false));
+  nav.appendChild(top);
 
   NAV_GROUPS.forEach((g) => {
     const group = el('div', 'group' + (state.collapsed.has(g.id) ? ' collapsed' : ''));
     const head = el('div', 'group-head');
     head.appendChild(el('span', 'group-title', g.title));
-    head.appendChild(el('span', 'arrow', '▾'));
+    head.appendChild(icon('chevron', 14));
+    head.querySelector('.icon').classList.add('arrow');
     head.onclick = () => {
       if (state.collapsed.has(g.id)) state.collapsed.delete(g.id);
       else state.collapsed.add(g.id);
@@ -301,32 +358,23 @@ function renderNav() {
     const items = el('div', 'group-items');
     g.items.forEach((sec) => {
       const gated = !!(sec.gate && !sec.gate(state.cap || {}));
-      const active = state.mode === 'config' && state.currentId === sec.id;
-      const item = el('div', 'item' + (active ? ' active' : '') + (gated ? ' disabled' : ''));
-      item.appendChild(el('span', 'item-label', sec.title));
-      if (gated) {
-        item.appendChild(el('span', 'badge', '不支持'));
-        item.title = '当前设备能力不支持';
-      } else {
-        item.onclick = () => selectSection(sec.id);
-      }
-      items.appendChild(item);
+      const active = state.currentId === sec.id;
+      items.appendChild(makeNavItem(sec, active, gated));
     });
     group.appendChild(items);
     nav.appendChild(group);
   });
 }
 
-function renderDevInfo() {
+function renderDevChip() {
   const c = state.cap || {};
-  const res = c.width ? `${c.width}x${c.height}@${c.fps}` : '';
-  const badges = [];
-  if (c.h265) badges.push('H265');
-  if (c.audio) badges.push('Audio');
-  if (c.ai) badges.push('AI:' + (c.aiEngine || ''));
-  if (c.record) badges.push('Record');
-  document.getElementById('devInfo').textContent =
-    `${c.sensor || 'sensor'} ${res}  [${badges.join(' | ')}]`;
+  document.getElementById('devName').textContent = c.sensor || '设备';
+  renderUptime();
+}
+
+function renderUptime() {
+  const up = document.getElementById('devUptime');
+  up.textContent = state.uptime ? '运行 ' + fmtUptime(state.uptime) : '';
 }
 
 /* ---- 页面渲染 ---- */
@@ -334,32 +382,48 @@ function renderConfigSection(body, section) {
   (section.groups || []).forEach((g) => {
     const card = el('section', 'card');
     if (g.title) card.appendChild(el('div', 'card-title', g.title));
-    const fields = el('div', 'fields');
-    g.fields.forEach((f) => {
-      const ctl = makeField(f);
-      state.controls.push(ctl);
-      fields.appendChild(ctl.wrap);
-    });
-    card.appendChild(fields);
+    const main = g.fields.filter((f) => !f.adv);
+    const adv = g.fields.filter((f) => f.adv);
+
+    const addFields = (parent, list) => {
+      const fields = el('div', 'fields');
+      list.forEach((f) => {
+        const ctl = makeField(f);
+        state.controls.push(ctl);
+        fields.appendChild(ctl.wrap);
+      });
+      parent.appendChild(fields);
+    };
+
+    addFields(card, main);
+    if (adv.length) {
+      const details = document.createElement('details');
+      details.className = 'adv';
+      const summary = document.createElement('summary');
+      summary.textContent = '高级设置';
+      details.appendChild(summary);
+      addFields(details, adv);
+      card.appendChild(details);
+    }
     body.appendChild(card);
   });
-  body.appendChild(el('p', 'page-hint',
-    '提示：结构性配置（传感器 / 编码 / 流）保存后可能需重启进程生效；保存结果会明确提示生效范围。'));
 }
 
 function renderPreview(body) {
   const w = (state.config && state.config.webrtc) || {};
   const ready = !!(w.enable && w.signaling_url);
   if (!ready) {
-    const card = el('section', 'card preview-card');
-    const ph = el('div', 'preview-ph');
-    ph.appendChild(el('div', 'ph-icon', '▶'));
-    ph.appendChild(el('div', 'ph-title', '实时预览未启用'));
-    ph.appendChild(el('p', 'ph-desc',
+    const card = el('section', 'card');
+    const ph = el('div', 'empty-state');
+    const ic = el('div', 'empty-icon');
+    ic.appendChild(icon('camera', 28));
+    ph.appendChild(ic);
+    ph.appendChild(el('div', 'empty-title', w.enable ? '尚未配置信令地址' : '实时预览未启用'));
+    ph.appendChild(el('p', 'empty-desc',
       w.enable
-        ? '尚未填写信令地址（webrtc.signaling_url），无法连接云端预览。'
-        : 'WebRTC 预览当前处于关闭状态；启用并填写信令地址后即可在此页观看实时画面。'));
-    const btn = el('button', 'ghost', '前往 WebRTC 配置');
+        ? '填写信令地址后即可在此查看实时画面。'
+        : '在 WebRTC 预览设置中启用并填写信令地址后，可在此查看实时画面。'));
+    const btn = el('button', 'primary', '前往设置');
     btn.type = 'button';
     btn.onclick = () => selectSection('webrtc');
     ph.appendChild(btn);
@@ -368,27 +432,10 @@ function renderPreview(body) {
     return;
   }
 
-  /* 实时播放器：WS 信令订阅 + P2P 直连（失败回退 WHEP） */
-  state.player = createPlayer(body, state.config);
-
-  /* 预览链路摘要 */
-  const card = el('section', 'card');
-  card.appendChild(el('div', 'card-title', '预览链路'));
-  const info = el('div', 'kv-list');
-  const previewName = { main: '主码流', sub: '子码流', ai: 'AI' }[w.preview] || w.preview || '—';
-  const rows = [
-    ['信令地址', w.signaling_url || '（未配置）'],
-    ['房间 / 设备标识', w.room || '（未配置）'],
-    ['预览流', previewName],
-  ];
-  rows.forEach(([k, v]) => {
-    const r = el('div', 'kv');
-    r.appendChild(el('span', 'k', k));
-    r.appendChild(el('span', 'v', String(v)));
-    info.appendChild(r);
-  });
-  card.appendChild(info);
-  body.appendChild(card);
+  const wrap = el('div', 'preview-wrap');
+  body.appendChild(wrap);
+  /* 实时播放器：WS 信令订阅 + P2P 直连（失败回退 WHEP），诊断面板默认折叠 */
+  state.player = createPlayer(wrap, state.config);
 }
 
 function kvRows(card, rows) {
@@ -396,7 +443,10 @@ function kvRows(card, rows) {
   rows.forEach(([k, v]) => {
     const r = el('div', 'kv');
     r.appendChild(el('span', 'k', k));
-    r.appendChild(el('span', 'v', String(v)));
+    const val = el('span', 'v');
+    if (v && typeof v === 'object' && v.node) val.appendChild(v.node);
+    else val.textContent = String(v);
+    r.appendChild(val);
     info.appendChild(r);
   });
   card.appendChild(info);
@@ -405,51 +455,32 @@ function kvRows(card, rows) {
 function renderSystem(body) {
   const c = state.cap || {};
   const card = el('section', 'card');
-  card.appendChild(el('div', 'card-title', '设备能力'));
+  card.appendChild(el('div', 'card-title', '设备信息'));
+  const uptimeSpan = el('span', '', state.uptime ? fmtUptime(state.uptime) : '—');
+  uptimeSpan.id = 'uptimeValue';
   kvRows(card, [
     ['传感器', c.sensor || '—'],
     ['采集分辨率', c.width ? `${c.width}×${c.height}@${c.fps}` : '—'],
     ['视频编码', c.h265 ? 'H.265 / H.264' : 'H.264'],
     ['音频', c.audio ? '已启用' : '未启用'],
-    ['AI', c.ai ? `已启用（${c.aiEngine || '—'}）` : '未启用'],
+    ['AI 分析', c.ai ? `已启用（${c.aiEngine || '—'}）` : '未启用'],
     ['录像', c.record ? '已启用' : '未启用'],
     ['事件规则', `${c.events != null ? c.events : 0} 条`],
-    ['运行时间', fmtUptime(state.uptime)],
+    ['运行时间', { node: uptimeSpan }],
   ]);
   body.appendChild(card);
-
-  const card1 = el('section', 'card');
-  card1.appendChild(el('div', 'card-title', '当前账号'));
-  kvRows(card1, [
-    ['登录账号', state.user || '—'],
-    ['权限', '管理员'],
-    ['账号说明', '登录账号与密码在设备配置文件中维护，管理页面不支持修改'],
-  ]);
-  const outBtn = el('button', 'ghost', '退出登录');
-  outBtn.type = 'button';
-  outBtn.onclick = logout;
-  card1.appendChild(outBtn);
-  body.appendChild(card1);
-
-  const card2 = el('section', 'card');
-  card2.appendChild(el('div', 'card-title', '配置生效说明'));
-  kvRows(card2, [
-    ['即时生效', '开关类项（如录像、检测上报）保存后立即生效'],
-    ['重启编码管线', '码流编码参数变更时按需重建编码管线'],
-    ['需重启进程', '传感器、ONVIF、GB28181 等结构性配置变更需重启 zsmart-device 进程'],
-  ]);
-  body.appendChild(card2);
 }
 
 function renderSection() {
   const { section, group } = findSection(state.currentId);
   const body = document.getElementById('body');
-  const bar = document.getElementById('savebar');
+  const actions = document.getElementById('pageActions');
   if (state.player) {
     state.player.destroy();
     state.player = null;
   }
   body.innerHTML = '';
+  actions.innerHTML = '';
   state.controls = [];
   state.eventsError = '';
 
@@ -458,39 +489,28 @@ function renderSection() {
 
   const kind = section.kind || 'config';
   if (kind === 'preview') {
-    bar.hidden = true;
+    document.getElementById('savebar').hidden = true;
     renderPreview(body);
   } else if (kind === 'system') {
-    bar.hidden = true;
+    document.getElementById('savebar').hidden = true;
     renderSystem(body);
   } else {
-    bar.hidden = false;
+    const reload = el('button', 'ghost', '重新加载');
+    reload.type = 'button';
+    reload.prepend(icon('refresh', 16));
+    reload.onclick = () => reloadConfig(false);
+    actions.appendChild(reload);
+
     renderConfigSection(body, section);
     afterChange();
   }
 }
 
 function selectSection(id) {
-  setMode('config', id);
-}
-
-/* ---- 主视图切换：预览 / 配置 ---- */
-function setMode(mode, id) {
-  state.mode = mode;
-  const layout = document.getElementById('layout');
-  document.getElementById('tabPreview').classList.toggle('active', mode === 'preview');
-  document.getElementById('tabConfig').classList.toggle('active', mode === 'config');
-  layout.classList.toggle('preview-mode', mode === 'preview');
-  if (mode === 'preview') {
-    state.currentId = PREVIEW.id;
-  } else {
-    const next = id || state.lastConfigId || 'device';
-    state.currentId = next;
-    state.lastConfigId = next;
-    /* 选中项所在分组自动展开 */
-    for (const g of NAV_GROUPS) {
-      if (g.items.some((it) => it.id === next)) state.collapsed.delete(g.id);
-    }
+  state.currentId = id;
+  /* 选中项所在分组自动展开 */
+  for (const g of NAV_GROUPS) {
+    if (g.items.some((it) => it.id === id)) state.collapsed.delete(g.id);
   }
   renderNav();
   renderSection();
@@ -543,20 +563,22 @@ async function save() {
       let msg;
       let kind = 'ok';
       if (!ap) {
-        msg = '已保存，需重启进程生效。';
+        msg = '已保存，重启设备进程后生效';
         kind = 'warn';
       } else if (ap.ok === false) {
         msg = '已保存，但应用失败：' + (ap.msg || '未知错误');
         kind = 'err';
+      } else if (ap.need_restart && ap.need_restart.length) {
+        const names = ap.need_restart.map(humanPath);
+        const shown = names.length > 4
+          ? names.slice(0, 4).join('、') + ` 等 ${names.length} 项`
+          : names.join('、');
+        msg = `已保存。以下配置需重启设备进程后生效：${shown}`;
+        kind = 'warn';
+      } else if (ap.restarted && ap.restarted.length) {
+        msg = '已保存，编码管线已重启生效';
       } else {
-        const parts = [];
-        if (ap.applied && ap.applied.length) parts.push('已即时生效：' + ap.applied.join(', '));
-        if (ap.restarted && ap.restarted.length) parts.push('已重启编码管线：' + ap.restarted.join(', '));
-        if (ap.need_restart && ap.need_restart.length) {
-          parts.push('需重启进程：' + ap.need_restart.join(', '));
-          kind = 'warn';
-        }
-        msg = parts.length ? '已保存。' + parts.join('；') : '已保存，无配置变化。';
+        msg = '已保存并生效';
       }
       toast(msg, kind);
       /* 重新读取掩码后的配置（密码类字段恢复成掩码状态） */
@@ -586,8 +608,9 @@ async function reloadConfig(quiet) {
     if (!state.config || typeof state.config !== 'object') state.config = {};
     state.baseline = JSON.stringify(state.config);
     state.eventsError = '';
-    if (state.mode === 'config') selectSection(state.currentId);
-    if (!quiet) toast('已从设备重新加载配置', 'ok');
+    const kind = findSection(state.currentId).section.kind || 'config';
+    if (kind === 'config' || kind === 'preview') renderSection();
+    if (!quiet) toast('已重新加载配置', 'ok');
   } catch (e) {
     if (e.message !== 'unauthorized') toast('重新加载失败：' + e, 'err');
   }
@@ -599,11 +622,32 @@ async function pollStatus() {
     const r = await apiFetch('/api/status');
     const j = await r.json();
     state.uptime = j.uptime_s || 0;
-    document.getElementById('statusInfo').textContent = '运行 ' + fmtUptime(state.uptime);
-    if (state.mode === 'config' && state.currentId === 'system' && state.cap) {
-      renderSection();
-    }
-  } catch (e) { /* ignore */ }
+    document.getElementById('devDot').className = 'dot ok';
+    renderUptime();
+    const upEl = document.getElementById('uptimeValue');
+    if (upEl) upEl.textContent = fmtUptime(state.uptime);
+  } catch (e) {
+    document.getElementById('devDot').className = 'dot err';
+  }
+}
+
+/* ---- 用户菜单 ---- */
+function setupUserMenu() {
+  const btn = document.getElementById('userBtn');
+  const dd = document.getElementById('userDropdown');
+  const close = () => {
+    dd.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+  };
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    const open = dd.hidden;
+    dd.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+  };
+  document.addEventListener('click', close);
+  dd.addEventListener('click', (ev) => ev.stopPropagation());
+  document.getElementById('logoutBtn').onclick = logout;
 }
 
 /* ---- 启动 ---- */
@@ -631,15 +675,16 @@ async function boot() {
   if (!state.config || typeof state.config !== 'object') state.config = {};
   state.baseline = JSON.stringify(state.config);
 
-  document.getElementById('userName').textContent = state.user || 'admin';
-  document.getElementById('logoutBtn').onclick = logout;
-  document.getElementById('tabPreview').onclick = () => setMode('preview');
-  document.getElementById('tabConfig').onclick = () => setMode('config');
-  renderDevInfo();
+  const uname = state.user || 'admin';
+  document.getElementById('userName').textContent = uname;
+  document.getElementById('userAvatar').textContent = uname.slice(0, 1);
+  setupUserMenu();
+
+  renderDevChip();
   document.getElementById('saveBtn').onclick = save;
   document.getElementById('revertBtn').onclick = revertChanges;
-  document.getElementById('reloadBtn').onclick = () => reloadConfig(false);
-  setMode('preview');
+
+  selectSection(PREVIEW.id);
   pollStatus();
   setInterval(pollStatus, 5000);
 }
