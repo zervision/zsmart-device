@@ -13,6 +13,7 @@ namespace zsmart::web {
 
 /**
  * 配置 REST API：
+ *   GET  /api/config/secret?path=...  取单个敏感字段明文（管理页“眼睛”）
  *   GET  /api/config        读取生效配置（runtime_overrides.json 存在时优先，
  *                           否则返回启动时的合并生效配置）
  *   POST /api/config        校验 + 原子写入 runtime_overrides.json，随后调用

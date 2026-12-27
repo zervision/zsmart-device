@@ -152,6 +152,90 @@ void restore_all(Json::Value& posted, const Json::Value& previous)
     }
 }
 
+bool revealable_path(const std::string& path)
+{
+    static const char* const kExact[] = {
+        "upload_token", "record.upload_token", "signaling.token",
+        "onvif.password", "gb28181.password", "webrtc.signaling_token",
+    };
+    for (const char* p : kExact) {
+        if (path == p) {
+            return true;
+        }
+    }
+    /* webrtc.ice_servers[<i>].username / credential */
+    const std::string prefix = "webrtc.ice_servers[";
+    if (path.compare(0, prefix.size(), prefix) != 0) {
+        return false;
+    }
+    const size_t end = path.find(']', prefix.size());
+    if (end == std::string::npos || end == prefix.size()) {
+        return false;
+    }
+    for (size_t i = prefix.size(); i < end; ++i) {
+        if (path[i] < '0' || path[i] > '9') {
+            return false;
+        }
+    }
+    const std::string rest = path.substr(end + 1);
+    return rest == ".username" || rest == ".credential";
+}
+
+/* 按 "a.b[1].c" 形式查找字符串字段。 */
+bool lookup_string(const Json::Value& root, const std::string& path,
+                   std::string& out)
+{
+    Json::Value cur = root;
+    size_t pos = 0;
+    while (pos <= path.size()) {
+        size_t dot = path.find('.', pos);
+        if (dot == std::string::npos) {
+            dot = path.size();
+        }
+        const std::string seg = path.substr(pos, dot - pos);
+        const size_t lb = seg.find('[');
+        const std::string name =
+            (lb == std::string::npos) ? seg : seg.substr(0, lb);
+        if (name.empty() || !cur.isObject() || !cur.isMember(name)) {
+            return false;
+        }
+        cur = cur[name];
+        if (lb != std::string::npos) {
+            const size_t rb = seg.find(']', lb);
+            if (rb == std::string::npos || rb + 1 != seg.size()) {
+                return false;
+            }
+            const std::string idx = seg.substr(lb + 1, rb - lb - 1);
+            if (idx.empty()) {
+                return false;
+            }
+            unsigned long n = 0;
+            for (char c : idx) {
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+                n = n * 10 + static_cast<unsigned long>(c - '0');
+                if (n > 1023) {
+                    return false;
+                }
+            }
+            if (!cur.isArray() || n >= cur.size()) {
+                return false;
+            }
+            cur = cur[static_cast<unsigned int>(n)];
+        }
+        if (dot == path.size()) {
+            break;
+        }
+        pos = dot + 1;
+    }
+    if (!cur.isString()) {
+        return false;
+    }
+    out = cur.asString();
+    return true;
+}
+
 } // namespace
 
 std::string mask_config_secrets(const std::string& json)
@@ -185,6 +269,21 @@ bool restore_config_secrets(const std::string& posted, const std::string& previo
     Json::StyledWriter writer;
     out = writer.write(root);
     return true;
+}
+
+bool reveal_config_secret(const std::string& json, const std::string& path,
+                          std::string& out)
+{
+    if (!revealable_path(path)) {
+        return false;
+    }
+    Json::Value root;
+    Json::Reader reader;
+    if (!reader.parse(json, root, false) || !root.isObject()) {
+        return false;
+    }
+    out.clear();
+    return lookup_string(root, path, out);
 }
 
 } // namespace zsmart::web

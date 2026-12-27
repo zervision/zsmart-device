@@ -228,14 +228,18 @@ function validateNumber(f, n) {
 }
 
 function validateField(f, cfg) {
+  if (f.when && !f.when(cfg, f.stream)) {
+    return '';
+  }
   if (f.dep && !getPath(cfg, f.dep)) {
     return '';
   }
   if (f.t === 'events') {
     return validateEvents(cfg.events == null ? [] : cfg.events);
   }
-  if (f.t === 'number') {
-    const v = getPath(cfg, f.p);
+  if (f.t === 'number' || f.t === 'range') {
+    let v = getPath(cfg, f.p);
+    if (v == null && f.t === 'range' && f.d != null) v = f.d;
     return validateNumber(f, v);
   }
   if (f.t === 'resolution') {
@@ -321,6 +325,57 @@ function makeField(def, tab) {
     const render = () => { val.textContent = fmtDateTime(now()); };
     render();
     state.timers.push(setInterval(render, 500));
+    return ctl;
+  }
+
+  /* 滑杆（亮度/对比度/饱和度/锐度等 0..100） */
+  if (f.t === 'range') {
+    row.appendChild(el('label', 'field-label', f.l));
+    const ctlEl = el('div', 'field-ctl');
+    const line = el('div', 'range-wrap');
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.className = 'range-input';
+    input.min = String(f.min != null ? f.min : 0);
+    input.max = String(f.max != null ? f.max : 100);
+    input.step = String(f.step != null ? f.step : 1);
+    const raw = getPath(cfg, f.p);
+    const cur = raw == null ? (f.d != null ? f.d : input.min) : raw;
+    input.value = String(cur);
+    const val = el('span', 'range-val', String(cur));
+    input.oninput = () => {
+      const n = Number(input.value);
+      setPath(state.config, f.p, n);
+      val.textContent = String(n);
+      afterChange();
+    };
+    line.appendChild(input);
+    line.appendChild(val);
+    ctlEl.appendChild(line);
+    row.appendChild(ctlEl);
+    ctl.setDisabled = (d) => {
+      input.disabled = d;
+      wrap.classList.toggle('is-disabled', d);
+    };
+    ctl.update = () => {
+      const v = getPath(state.config, f.p);
+      const n = v == null ? (f.d != null ? f.d : f.min) : v;
+      if (String(input.value) !== String(n)) input.value = String(n);
+      val.textContent = String(n);
+    };
+    return ctl;
+  }
+
+  /* 恢复默认按钮（把一组路径重置为给定值） */
+  if (f.t === 'reset') {
+    wrap.classList.add('reset-row');
+    const btn = el('button', 'btn small', f.text || '恢复默认');
+    btn.type = 'button';
+    btn.onclick = () => {
+      Object.entries(f.values || {}).forEach(([p, v]) => setPath(state.config, p, v));
+      renderContent();
+    };
+    wrap.appendChild(btn);
     return ctl;
   }
 
@@ -610,18 +665,53 @@ function makeField(def, tab) {
   box.appendChild(input);
   if (f.unit) box.appendChild(el('span', 'unit', f.unit));
   if (f.secret) {
+    const MASK = '********';
     const eye = document.createElement('button');
     eye.type = 'button';
     eye.className = 'input-eye';
     eye.title = '显示';
     eye.setAttribute('aria-label', '显示');
     eye.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
-    eye.onclick = () => {
-      const show = input.type === 'password';
-      input.type = show ? 'text' : 'password';
-      eye.title = show ? '隐藏' : '显示';
+    /* 掩码字段（onvif.password / signaling.token 等）按需向后端取明文；
+     * 只看不改时 state.config 仍保持掩码，保存不会把明文写进 overrides。 */
+    let hiddenVal = input.value;
+    let plain = null;
+    const origOnInput = input.oninput;
+    input.oninput = () => {
+      if (plain !== null) plain = null;
+      hiddenVal = input.value;
+      origOnInput();
+    };
+    eye.onclick = async () => {
+      if (input.type === 'text') {
+        input.value = hiddenVal;
+        input.type = 'password';
+        eye.title = '显示';
+        eye.setAttribute('aria-label', eye.title);
+        eye.classList.remove('on');
+        return;
+      }
+      if (hiddenVal === MASK) {
+        if (plain == null) {
+          try {
+            const r = await apiFetch('/api/config/secret?path=' + encodeURIComponent(f.p));
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok || j.code !== 0) {
+              toast('读取明文失败：' + (j.msg || r.status), 'err');
+              return;
+            }
+            plain = j.value == null ? '' : String(j.value);
+          } catch (e) {
+            if (e.message !== 'unauthorized') toast('读取明文失败：' + e, 'err');
+            return;
+          }
+        }
+        input.value = plain;
+      }
+      input.type = 'text';
+      eye.title = '隐藏';
       eye.setAttribute('aria-label', eye.title);
-      eye.classList.toggle('on', show);
+      eye.classList.add('on');
     };
     box.appendChild(eye);
   }
@@ -1159,6 +1249,9 @@ function pageHeader(page, tab) {
     toggle.id = 'pvToggleBtn';
     toggle.type = 'button';
     toggle.setAttribute('aria-expanded', 'true');
+    const toggleIcon = icon('chevrons', 13);
+    toggleIcon.id = 'pvToggleIcon';
+    toggle.appendChild(toggleIcon);
     const tt = el('span', '', '收起面板');
     tt.id = 'pvToggleText';
     toggle.appendChild(tt);

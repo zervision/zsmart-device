@@ -69,6 +69,7 @@ export const ICONS = {
   network: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.2"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  chevrons: '<path d="M13 5l7 7-7 7M5 5l7 7-7 7"/>',
   refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
   volume: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/>',
   mute: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
@@ -125,7 +126,36 @@ const COMMON = {
         },
       ],
     },
-    { id: 'image', title: '图像参数', kind: 'telemetry' },
+    {
+      id: 'image', title: '图像参数',
+      groups: [
+        {
+          title: '画面调节',
+          fields: [
+            { p: 'image.brightness', l: '亮度', t: 'range', min: 0, max: 100, d: 50 },
+            { p: 'image.contrast', l: '对比度', t: 'range', min: 0, max: 100, d: 50 },
+            { p: 'image.saturation', l: '饱和度', t: 'range', min: 0, max: 100, d: 50 },
+            { p: 'image.sharpness', l: '锐度', t: 'range', min: 0, max: 100, d: 50 },
+            { t: 'reset', l: '', text: '恢复默认画面参数',
+              values: { 'image.brightness': 50, 'image.contrast': 50,
+                        'image.saturation': 50, 'image.sharpness': 50 } },
+          ],
+        },
+        {
+          title: '曝光设置',
+          fields: [
+            { p: 'image.exposure_mode', l: '曝光模式', t: 'segment',
+              opts: [['auto', '自动'], ['manual', '手动']] },
+            { p: 'image.anti_flicker', l: '防闪烁', t: 'segment',
+              opts: [['50hz', '50Hz'], ['60hz', '60Hz'], ['off', '关闭']] },
+            { p: 'image.exposure_ms', l: '曝光时间', t: 'number', unit: 'ms', min: 1, max: 1000,
+              when: (c) => (c.image || {}).exposure_mode === 'manual' },
+            { p: 'image.gain_db', l: '增益', t: 'number', unit: 'dB', min: 0, max: 48,
+              when: (c) => (c.image || {}).exposure_mode === 'manual' },
+          ],
+        },
+      ],
+    },
   ],
 };
 
@@ -317,7 +347,7 @@ const NETWORK = {
               dep: 'signaling.enable' },
             { t: 'flags', l: '开放码流', p: 'signaling.streams', dep: 'signaling.enable',
               opts: [['main', '主码流'], ['sub', '子码流']] },
-            { p: 'signaling.ai_detect', l: '转发 AI 检测结果', t: 'bool', dep: 'signaling.enable' },
+            { p: 'signaling.ai_detect', l: '事件通道', t: 'bool', dep: 'signaling.enable' },
           ],
         },
         {
@@ -325,24 +355,6 @@ const NETWORK = {
           fields: [
             { p: 'webrtc.signaling_token', l: '观看令牌', t: 'text', wide: true, secret: true },
             { p: 'webrtc.max_viewers', l: '最大观看数', t: 'number', min: 1, max: 3 },
-          ],
-        },
-        {
-          title: '高级设置', advOnly: true,
-          fields: [
-            { p: 'signaling.heartbeat_sec', l: '平台心跳间隔', t: 'number', unit: 's', min: 0, max: 3600,
-              adv: true, hint: '0 使用平台默认' },
-            { p: 'signaling.tls_verify', l: '校验 TLS 证书', t: 'bool', adv: true },
-            { p: 'webrtc.send_detections', l: '发送检测坐标', t: 'bool', adv: true, dep: 'webrtc.enable' },
-            { p: 'webrtc.rolling_buffer_sec', l: '关键帧缓存', t: 'number', unit: 's', min: 0, max: 30,
-              adv: true, dep: 'webrtc.enable' },
-            { p: 'webrtc.expected_bitrate_kbps', l: '预期码率', t: 'number', unit: 'Kbps', min: 1,
-              adv: true, dep: 'webrtc.enable' },
-            { p: 'push.host', l: '推流地址', t: 'text', adv: true },
-            { p: 'push.port', l: 'RTP 端口', t: 'number', unit: 'port', min: 0, max: 65535, adv: true,
-              hint: '0 表示关闭' },
-            { p: 'push.app', l: '应用名', t: 'text', adv: true },
-            { p: 'push.stream', l: '流名', t: 'text', adv: true },
           ],
         },
       ],
@@ -398,6 +410,7 @@ const SYSTEM = {
         ],
       }],
     },
+    { id: 'diag', title: '运行诊断', kind: 'telemetry' },
     { id: 'ops', title: '维护操作', kind: 'reboot' },
   ],
 };

@@ -303,10 +303,12 @@ export function createPlayer(container, config, opts = {}) {
   /* 折叠/展开右侧面板：按钮在页面标题栏（app.js 渲染） */
   const toggleBtn = document.getElementById('pvToggleBtn');
   const toggleText = document.getElementById('pvToggleText');
+  const toggleIcon = document.getElementById('pvToggleIcon');
   if (toggleBtn) {
     toggleBtn.onclick = () => {
       const collapsed = sidePanel.classList.toggle('collapsed');
       if (toggleText) toggleText.textContent = collapsed ? '展开面板' : '收起面板';
+      if (toggleIcon) toggleIcon.style.transform = collapsed ? 'rotate(180deg)' : '';
       toggleBtn.setAttribute('aria-expanded', String(!collapsed));
     };
   }

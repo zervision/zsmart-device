@@ -570,6 +570,34 @@ bool ConfigApi::handle(const HttpRequest& req, HttpResponse& resp)
         }
         return handle_reboot(req, resp);
     }
+    if (p == "/api/config/secret") {
+        if (!auth_ok(req)) {
+            resp.status = 401;
+            resp.body = "{\"code\":-401,\"msg\":\"unauthorized\"}";
+            return true;
+        }
+        if (req.method != "GET") {
+            resp.status = 405;
+            resp.body = "{\"code\":-405,\"msg\":\"GET only\"}";
+            return true;
+        }
+        /* 管理页点“眼睛”时按字段路径按需取明文，避免 GET /api/config
+         * 一次性把全部密钥下发到页面。 */
+        std::string value;
+        const std::string path = query_value(req.query, "path");
+        if (!reveal_config_secret(read_config(), path, value)) {
+            resp.status = 404;
+            resp.body = "{\"code\":-404,\"msg\":\"secret not available\"}";
+            return true;
+        }
+        Json::Value body;
+        body["code"] = 0;
+        body["value"] = value;
+        Json::FastWriter writer;
+        resp.status = 200;
+        resp.body = writer.write(body);
+        return true;
+    }
     if (p == "/api/config") {
         if (!auth_ok(req)) {
             resp.status = 401;

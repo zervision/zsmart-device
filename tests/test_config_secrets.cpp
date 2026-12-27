@@ -121,7 +121,25 @@ int main()
         CHECK(!r["signaling"].isMember("token"));
     }
 
-    /* 6) 非法 JSON：GET 原样返回，POST 报错。 */
+    /* 6) 按字段揭示明文：只允许白名单路径，登录账号密码不可揭示。 */
+    {
+        std::string out;
+        CHECK(zsmart::web::reveal_config_secret(kBaseConfig, "signaling.token", out));
+        CHECK(out == "dev-token");
+        CHECK(zsmart::web::reveal_config_secret(kBaseConfig, "onvif.password", out) == false);
+        CHECK(zsmart::web::reveal_config_secret(kBaseConfig, "upload_token", out));
+        CHECK(out == "up-secret");
+        CHECK(zsmart::web::reveal_config_secret(kBaseConfig, "record.upload_token", out));
+        CHECK(out == "rec-secret");
+        CHECK(zsmart::web::reveal_config_secret(kBaseConfig, "webrtc.ice_servers[1].credential", out));
+        CHECK(out == "turn-pass");
+        CHECK(!zsmart::web::reveal_config_secret(kBaseConfig, "webrtc.ice_servers[0].username", out));
+        CHECK(!zsmart::web::reveal_config_secret(kBaseConfig, "device_id", out));
+        CHECK(!zsmart::web::reveal_config_secret(kBaseConfig, "web.password", out));
+        CHECK(!zsmart::web::reveal_config_secret(kBaseConfig, "webrtc.ice_servers[-1].credential", out));
+    }
+
+    /* 7) 非法 JSON：GET 原样返回，POST 报错。 */
     {
         CHECK(zsmart::web::mask_config_secrets("{oops") == "{oops");
         std::string out;

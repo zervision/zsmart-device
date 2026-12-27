@@ -17,6 +17,10 @@ namespace zsmart::web {
  *   webrtc.ice_servers[].username / credential
  *   web.user / web.password（且 POST 时强制恢复旧值，页面不可修改）
  *   onvif.password / gb28181.password
+ *
+ * 管理页显式点"眼睛"时，前端按字段路径调用 GET /api/config/secret?path=...
+ * 取单个字段明文（同样要求登录态），不经由 GET /api/config 批量下发；
+ * web.user/web.password 不在可揭示范围内。
  */
 
 /** 掩码占位值；GET 返回它，POST 原样回传表示"保持原值"。 */
@@ -34,5 +38,14 @@ std::string mask_config_secrets(const std::string& json);
  */
 bool restore_config_secrets(const std::string& posted, const std::string& previous,
                             std::string& out, std::string& err);
+
+/**
+ * 取单个敏感字段明文（供管理页“显示密码”按钮按需调用）：
+ *   - path 必须在白名单内（见 config_secrets.cpp 的 revealable_path）；
+ *   - 返回 false 表示路径不允许或字段不存在/不是字符串；
+ *   - 不写日志。
+ */
+bool reveal_config_secret(const std::string& json, const std::string& path,
+                          std::string& out);
 
 } // namespace zsmart::web
