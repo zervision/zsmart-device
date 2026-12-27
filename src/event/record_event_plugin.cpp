@@ -4,12 +4,17 @@
 
 #include <zn/util/log.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <vector>
 
 namespace zsmart::event {
 namespace {
 
 constexpr auto kEmitMinInterval = std::chrono::milliseconds(500);
+/* 单帧最多上报的目标框数（按置信度取前 N）：目标框 JSON 上限 1280 字节（存储侧），
+ * 16 个框约 1KB，留足余量；SVP 一帧最多可出 64 个框，超出部分丢弃低分框。 */
+constexpr std::size_t kMaxBoxes = 16;
 
 int64_t wall_utc_ms()
 {
@@ -83,12 +88,23 @@ void RecordEventPlugin::on_detection(const ipc_mini::media::DetectionResult& res
 
     /* 目标框 JSON 与云端 ai.detect 的 objs 同构：[{"cls","s","x","y","bw","bh"}]，
      * 坐标为归一化 [0,1]，客户端画框与实时叠加共用同一套解析。 */
+    std::vector<std::size_t> order(result.boxes.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    if (order.size() > kMaxBoxes) {
+        std::partial_sort(order.begin(), order.begin() + kMaxBoxes, order.end(),
+                          [&result](std::size_t a, std::size_t b) {
+                              return result.boxes[a].score > result.boxes[b].score;
+                          });
+        order.resize(kMaxBoxes);
+    }
     std::string boxes;
-    boxes.reserve(64 + result.boxes.size() * 64);
+    boxes.reserve(64 + order.size() * 72);
     boxes.push_back('[');
     float best = 0.f;
-    for (std::size_t i = 0; i < result.boxes.size(); ++i) {
-        const auto& b = result.boxes[i];
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto& b = result.boxes[order[i]];
         char one[128];
         std::snprintf(one, sizeof(one),
                       "%s{\"cls\":%d,\"s\":%.3f,\"x\":%.4f,\"y\":%.4f,\"bw\":%.4f,\"bh\":%.4f}",
