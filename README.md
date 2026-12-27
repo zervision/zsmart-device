@@ -93,3 +93,7 @@ bash scripts/deploy_nfs.sh verify /path/to/nfs/zsd   # 按 manifest 校验 sha25
 - `etc/` 配置（`config.json`、`profiles/`、`advanced.json`）；`www/` 管理台页面
 - `tests/` 单元测试；`3rdpart/`、`yolov8/` 第三方与模型文件
 - `scripts/deploy_nfs.sh` 整包部署；`build.sh`、`CMakePresets.json` 构建入口
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。Copyright (c) 2026 chenqianwu (Zeroo Vision)。
