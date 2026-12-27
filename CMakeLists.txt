@@ -239,6 +239,7 @@ add_executable(zsmart-device
     src/signaling/signaling_plugin.cpp
     src/event/rules.cpp
     src/event/alarm_rule_plugin.cpp
+    src/event/record_event_plugin.cpp
     src/web/http_server.cpp
     src/web/config_api.cpp
     src/web/config_secrets.cpp

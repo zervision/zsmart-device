@@ -20,6 +20,7 @@
 #include "transport/detection_report.h"
 #include "signaling/signaling_plugin.h"
 #include "event/alarm_rule_plugin.h"
+#include "event/record_event_plugin.h"
 #include "web/http_server.h"
 #include "web/config_api.h"
 #include "record/record_controller.h"
@@ -475,6 +476,11 @@ int main(int argc, char** argv)
         app.add_protocol(std::move(plugin));
     }
 
+    /* 本地录像事件落盘：检测目标框进存储事件库（桌面回放可叠加/标事件时段）。 */
+    auto rec_event_owner = std::make_unique<event::RecordEventPlugin>();
+    event::RecordEventPlugin* rec_events = rec_event_owner.get();
+    app.add_protocol(std::move(rec_event_owner));
+
     if (!app.start()) {
         std::fprintf(stderr, "[zsmart] start failed\n");
         return 2;
@@ -497,7 +503,8 @@ int main(int argc, char** argv)
         transport::MediaFusionEngine::instance().set_media_callbacks(std::move(mc));
     }
 
-    /* 本地录像：页面 record.enable 时常驻喂流并起录制任务（引擎 HTTP 控制）。 */
+    /* 本地录像：页面 record.enable 时常驻喂流并起录制任务（引擎 HTTP 控制）。
+     * 录制开启时 AI 检测常驻（事件落盘需要，不依赖云端 ai.subscribe）。 */
     record::RecordController recorder;
     recorder.configure(feed_cfg.zms_config, feed_cfg.app);
     if (runtime_config.record.enable) {
@@ -509,6 +516,12 @@ int main(int argc, char** argv)
         if (!rec.ok) {
             std::fprintf(stderr, "[zsmart] record start failed: %s\n",
                          rec.msg.c_str());
+        }
+        rec_events->set_recording(rec.ok, runtime_config.record.stream);
+        if (rec.ok) {
+            if (auto* dev = app.device()) {
+                dev->set_ai_keep_active(true);
+            }
         }
     }
 
@@ -535,11 +548,17 @@ int main(int argc, char** argv)
     if (feeder) {
         auto* rec = &recorder;
         auto* fd = feeder;
-        apply_hooks.apply_record = [rec](const config::RecordConfig& rc) {
+        auto* device = app.device();
+        apply_hooks.apply_record = [rec, rec_events, device](const config::RecordConfig& rc) {
             const auto r = rec->apply(rc);
             config::RecordApplyOutcome out;
             out.ok = r.ok;
             out.msg = r.msg;
+            /* 事件上报与 AI 常驻跟录像开关联动（热生效）。 */
+            rec_events->set_recording(r.ok && rc.enable, rc.stream);
+            if (device) {
+                device->set_ai_keep_active(r.ok && rc.enable);
+            }
             return out;
         };
         apply_hooks.set_record_keep_active = [fd](bool on) { fd->set_keep_active(on); };

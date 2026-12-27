@@ -294,8 +294,11 @@ std::string SignalingPlugin::build_detect_json(
     std::string s;
     s.reserve(128 + r.boxes.size() * 96);
     char head[128];
-    std::snprintf(head, sizeof(head), "{\"pts_ms\":%lld,\"w\":%d,\"h\":%d,\"objs\":[",
-                  (long long)r.pts_ms, r.frame_width, r.frame_height);
+    /* ts_ms：检测帧的 UTC 毫秒时间戳（与录像/事件同一时间轴，云端据此落事件库）；
+     * pts_ms 保留兼容（同为 UTC 毫秒）。 */
+    std::snprintf(head, sizeof(head),
+                  "{\"pts_ms\":%lld,\"ts_ms\":%lld,\"w\":%d,\"h\":%d,\"objs\":[",
+                  (long long)r.pts_ms, (long long)r.pts_ms, r.frame_width, r.frame_height);
     s += head;
     for (std::size_t i = 0; i < r.boxes.size(); ++i) {
         const auto& b = r.boxes[i];

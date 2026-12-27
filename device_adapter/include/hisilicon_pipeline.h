@@ -60,6 +60,7 @@ public:
     bool request_keyframe(int channel_id, int stream_id) override;
     bool set_stream_active(int channel_id, int stream_id,
                            bool active) override;
+    bool set_ai_keep_active(bool active) override;
     bool play_g711u(const uint8_t* data, size_t len) override;
     void set_detection_source(
         std::shared_ptr<media::DetectionSource> source) override;
@@ -97,7 +98,9 @@ private:
     bool stream_worker_stop_{false};
     bool ai_worker_stop_{false};
     bool sub_stream_required_{false};
-    bool ai_stream_required_{false};
+    bool ai_stream_required_{false}; /* 实际生效 = ai_subscribed_ || ai_keep_active_ */
+    bool ai_subscribed_{false};      /* 观看端 ai.subscribe 订阅 */
+    bool ai_keep_active_{false};     /* 本地录像事件常驻检测 */
     bool running_{false};
     bool sys_inited_{false};
     bool osd_inited_{false};

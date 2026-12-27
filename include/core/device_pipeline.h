@@ -59,6 +59,12 @@ public:
     virtual bool request_keyframe(int channel_id, int stream_id) = 0;
     virtual bool set_stream_active(int channel_id, int stream_id,
                                    bool active) = 0;
+    /**
+     * AI 检测流常驻开关（本地录像开启事件落盘时保持检测，不依赖观看端
+     * ai.subscribe）。与 set_stream_active(AI) 取或：两者任一为真即保持运行。
+     * 默认不支持（返回 false）。
+     */
+    virtual bool set_ai_keep_active(bool /*active*/) { return false; }
     /** Play raw G711U/µ-law payload on the local speaker (optional). */
     virtual bool play_g711u(const uint8_t* /*data*/, size_t /*len*/)
     {

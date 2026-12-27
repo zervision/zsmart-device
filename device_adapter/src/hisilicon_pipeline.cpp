@@ -282,7 +282,8 @@ bool HisiliconPipeline::start(const std::shared_ptr<media::MediaSource>& source)
             streams.sub.start == config::StreamStart::Boot;
         ai_stream_required_ =
             streams.ai.enable &&
-            streams.ai.start == config::StreamStart::Boot;
+            (streams.ai.start == config::StreamStart::Boot || ai_subscribed_ ||
+             ai_keep_active_);
         ++stream_generation_;
         ++ai_generation_;
         running_ = true;
@@ -361,6 +362,27 @@ bool HisiliconPipeline::request_keyframe(int channel_id, int stream_id)
     return hisilicon::dev::chn::request_i_frame(channel_id, stream_id);
 }
 
+bool HisiliconPipeline::set_ai_keep_active(bool active)
+{
+    if (!options_.streams.ai.enable) {
+        return false;
+    }
+    std::lock_guard lock(stream_mutex_);
+    if (!running_ || !encoded_channel_ || !ai_publisher_) {
+        return false;
+    }
+    if (ai_keep_active_ == active) {
+        return true;
+    }
+    ai_keep_active_ = active;
+    ai_stream_required_ = ai_subscribed_ || ai_keep_active_;
+    ++ai_generation_;
+    ai_cv_.notify_all();
+    zn_info("[pipeline] ai keep-active=%d required=%d", active ? 1 : 0,
+            ai_stream_required_ ? 1 : 0);
+    return true;
+}
+
 bool HisiliconPipeline::play_g711u(const uint8_t* data, size_t len)
 {
     return hisilicon::dev::chn::play_g711u(data, len);
@@ -395,7 +417,8 @@ bool HisiliconPipeline::set_stream_active(
          * connected path; model load would block video uplink for seconds.
          * ai_lifecycle_worker starts/stops YOLO asynchronously.
          */
-        ai_stream_required_ = active;
+        ai_subscribed_ = active;
+        ai_stream_required_ = ai_subscribed_ || ai_keep_active_;
         ++ai_generation_;
         ai_cv_.notify_all();
         return true;
@@ -563,7 +586,11 @@ bool HisiliconPipeline::start_yolov8_async(uint64_t generation)
             [source, ai_width, ai_height](
                 const hisilicon::dev::svp_npu_rect_info_t& info) {
                 media::DetectionResult result;
-                result.pts_ms = 0;
+                /* 事件时间戳统一用 UTC 毫秒（与录像对象/事件库同一时间轴）。 */
+                result.pts_ms = static_cast<int64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count());
                 const int fw = info.frame_width > 0
                                    ? static_cast<int>(info.frame_width) : ai_width;
                 const int fh = info.frame_height > 0
