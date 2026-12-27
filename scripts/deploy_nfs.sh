@@ -10,6 +10,9 @@
 #   scripts/deploy_nfs.sh deploy <target_dir>          # 成包并部署到目标（如 /home/youyan/nfs/zsd）
 #   scripts/deploy_nfs.sh verify <target_dir>          # 校验目标目录文件与 manifest 一致
 #
+# 包内容：zsmart-device、zsdctl.sh、lib/*.so、modules/*.so、etc/zms.ini.example、
+# www/（管理台静态页，整目录替换）。fonts/iq/yolov8 等大文件不在包内。
+#
 # 选项：
 #   --version <v>        包版本（默认时间戳 YYYYMMDD-HHMMSS）
 #   --device <path>      zsmart-device 可执行文件（默认 build/arm32/zsmart-device）
@@ -126,12 +129,15 @@ fi
 [[ -f "$DEVICE_BIN" ]] || { echo "缺少 $DEVICE_BIN（先运行 ./build.sh）" >&2; exit 1; }
 STAGE="$ROOT/dist/zsd-bundle-$VERSION"
 rm -rf "$STAGE"
-mkdir -p "$STAGE/lib" "$STAGE/modules" "$STAGE/etc"
+mkdir -p "$STAGE/lib" "$STAGE/modules" "$STAGE/etc" "$STAGE/www"
 
 install -m 0755 "$DEVICE_BIN" "$STAGE/zsmart-device"
 install -m 0755 "$ROOT/scripts/zsdctl.sh" "$STAGE/zsdctl.sh"
 # 默认引擎基线配置只作为模板下发，不覆盖板端现有 etc/zms.ini（板端配置含现场参数）。
 install -m 0644 "$ROOT/etc/zms.ini" "$STAGE/etc/zms.ini.example"
+cp -a "$ROOT/www/." "$STAGE/www/"
+find "$STAGE/www" -type d -exec chmod 0755 {} +
+find "$STAGE/www" -type f -exec chmod 0644 {} +
 for lib in "${LIBS[@]}"; do
   [[ -f "$MEDIA_BIN/$lib" ]] || { echo "缺少 $MEDIA_BIN/$lib（先构建 media-fusion arm32）" >&2; exit 1; }
   install -m 0755 "$MEDIA_BIN/$lib" "$STAGE/lib/$lib"
@@ -170,13 +176,13 @@ closed_rev="$(git_rev "$MEDIA_ROOT/closed")"
     [[ $first -eq 1 ]] || printf ',\n'
     printf '    {"path": "%s", "size": %s, "sha256": "%s"}' "$rel" "$size" "$sha"
     first=0
-  done < <(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc -type f | sort)
+  done < <(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc www -type f | sort)
   printf '\n  ]\n}\n'
 } > "$STAGE/manifest.json"
 
 echo "bundle: $STAGE"
 echo "  version=$VERSION device=$device_rev media=$media_rev closed=$closed_rev"
-(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc -type f -exec ls -l {} +)
+(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc www -type f -exec ls -l {} +)
 
 if [[ "$CMD" == "bundle" ]]; then
   exit 0
@@ -198,6 +204,14 @@ while IFS= read -r rel; do
   mv -f "$TARGET/$rel.tmp" "$TARGET/$rel"
 done < <(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc -type f | sort)
 install -m 0644 "$STAGE/manifest.json" "$TARGET/manifest.json"
+# www 整目录替换（页面文件会增删改名，逐文件覆盖会留下孤儿文件）
+if [[ -d "$TARGET/www" ]]; then
+  mkdir -p "$BACKUP"
+  cp -a "$TARGET/www" "$BACKUP/www"
+  rm -rf "$TARGET/www"
+fi
+cp -a "$STAGE/www" "$TARGET/www"
+
 if [[ ! -f "$TARGET/etc/zms.ini" ]]; then
   cp -a "$TARGET/etc/zms.ini.example" "$TARGET/etc/zms.ini"
   echo "note: 板端缺少 etc/zms.ini，已按示例模板生成（端口/凭据按现场改）"
@@ -205,4 +219,4 @@ fi
 
 echo "deployed to: $TARGET (backup: $BACKUP)"
 cmd_verify "$TARGET"
-echo "完成：板端执行 $TARGET/zsdctl.sh restart 重启生效（重启后日志里应出现 [zsmart] bundle: version=$VERSION ...）"
+echo "完成：板端执行 $TARGET/zsdctl.sh restart 重启生效（重启后日志里应出现 [zsmart] bundle: version=$VERSION ...；only www 改动可免重启，刷新页面即可）"
