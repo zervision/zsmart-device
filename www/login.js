@@ -15,6 +15,7 @@ function showErr(msg) {
 eyeBtn.onclick = () => {
   const show = passEl.type === 'password';
   passEl.type = show ? 'text' : 'password';
+  eyeBtn.classList.toggle('on', show);
   eyeBtn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
 };
 
@@ -49,10 +50,32 @@ async function login(e) {
 
 form.addEventListener('submit', login);
 
-/* 已登录直接进入管理台 */
+/* 已登录直接进入管理台；顺带展示设备型号 / 设备 ID / 固件版本 */
+function fillDevice(dev) {
+  if (!dev) return;
+  const rows = [
+    ['loginModel', dev.model],
+    ['loginDeviceId', dev.device_id],
+    ['loginFirmware', dev.firmware],
+  ];
+  let any = false;
+  rows.forEach(([id, val]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (val) { el.textContent = val; any = true; }
+    else { el.textContent = '—'; }
+  });
+  const box = document.getElementById('loginDevice');
+  if (box && any) box.hidden = false;
+}
+
 fetch('/api/session')
   .then((r) => r.json())
   .then((j) => {
-    if (j && j.authenticated) location.replace('/');
+    if (j && j.authenticated) {
+      location.replace('/');
+      return;
+    }
+    fillDevice(j && j.device);
   })
   .catch(() => {});

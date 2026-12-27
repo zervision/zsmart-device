@@ -1676,32 +1676,79 @@ function renderTelemetry(body) {
 function renderInfoExtra(body) {
   const cfg = state.config || {};
   const cap = state.cap || {};
-  const card = el('section', 'card');
-  card.appendChild(el('div', 'group-title', '运行信息'));
-  const kv = el('div', 'kv-list');
-  const addKv = (k, v) => {
-    const r = el('div', 'kv');
-    r.appendChild(el('span', 'k', k));
-    const val = el('span', 'v');
-    if (v && v.node) val.appendChild(v.node); else val.textContent = String(v);
-    r.appendChild(val);
-    kv.appendChild(r);
+
+  const makeCard = (title, iconName, rows) => {
+    const card = el('section', 'card info-card');
+    const head = el('div', 'info-card-head');
+    head.appendChild(icon(iconName, 15));
+    head.appendChild(el('span', '', title));
+    card.appendChild(head);
+    const list = el('div', 'info-list');
+    rows.forEach(([k, v]) => {
+      const row = el('div', 'info-row');
+      row.appendChild(el('span', 'info-k', k));
+      const val = el('span', 'info-v');
+      if (v && v.node) val.appendChild(v.node);
+      else if (v && v.mono) val.appendChild(el('span', 'mono', v.mono));
+      else val.textContent = v || '—';
+      if (v && v.copy) {
+        const btn = el('button', 'btn small copy-btn', '复制');
+        btn.type = 'button';
+        btn.onclick = async () => {
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(v.copy);
+            } else {
+              const ta = document.createElement('textarea');
+              ta.value = v.copy;
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              ta.remove();
+            }
+            toast('已复制', 'ok');
+          } catch (_) {
+            toast('复制失败', 'err');
+          }
+        };
+        val.appendChild(btn);
+      }
+      row.appendChild(val);
+      list.appendChild(row);
+    });
+    card.appendChild(list);
+    return card;
   };
+
+  const statusBadge = (on) => {
+    const b = el('span', 'status-badge' + (on ? ' ok' : ' off'), on ? '已启用' : '未启用');
+    return { node: b };
+  };
+
   const uptimeVal = el('span', '', state.status.uptime_s ? fmtUptime(state.status.uptime_s) : '—');
   uptimeVal.id = 'uptimeValue';
-  addKv('设备 ID', cfg.device_id || '—');
-  addKv('设备型号', cfg.onvif?.model || '—');
-  addKv('传感器型号', cap.sensor || '—');
-  addKv('采集能力', cap.width ? `${cap.width}×${cap.height} @${cap.fps}fps` : '—');
-  addKv('视频编码', `H.264${cap.h265 ? ' / H.265' : ''}（当前 ${String(cfg.video_codec || 'h264').toUpperCase()}）`);
-  addKv('音频', cfg.audio?.enable ? `已启用 · ${cfg.audio.codec}` : '未启用');
-  addKv('智能分析', cfg.streams?.ai?.enable ? `已启用 · ${cfg.streams.ai.engine}` : '未启用');
-  addKv('录像', cfg.record?.enable ? '已启用' : '未启用');
-  addKv('事件规则', `${Array.isArray(cfg.events) ? cfg.events.length : 0} 条`);
-  addKv('固件版本', cfg.onvif?.firmware_version || '—');
-  addKv('运行时间', { node: uptimeVal });
-  card.appendChild(kv);
-  body.appendChild(card);
+
+  const deviceId = cfg.device_id ? String(cfg.device_id) : '';
+  const firmware = cfg.onvif?.firmware_version ? String(cfg.onvif.firmware_version) : '';
+
+  const grid = el('div', 'info-grid');
+  grid.appendChild(makeCard('设备详情', 'chip', [
+    ['设备型号', cfg.onvif?.model || '—'],
+    ['设备 ID', deviceId ? { mono: deviceId, copy: deviceId } : '—'],
+    ['传感器型号', cap.sensor || '—'],
+    ['制造商', cfg.onvif?.manufacturer || '—'],
+  ]));
+  grid.appendChild(makeCard('版本信息', 'info', [
+    ['固件版本', firmware ? { mono: firmware } : '—'],
+    ['运行时间', { node: uptimeVal }],
+    ['管理地址', location.hostname || '—'],
+  ]));
+  grid.appendChild(makeCard('运行状态', 'monitor', [
+    ['录像', statusBadge(!!cfg.record?.enable)],
+    ['智能分析', statusBadge(!!cfg.streams?.ai?.enable)],
+    ['事件规则', `${Array.isArray(cfg.events) ? cfg.events.length : 0} 条`],
+  ]));
+  body.appendChild(grid);
 }
 
 /* ── 维护操作 ─────────────────────────────────────────────────────────── */

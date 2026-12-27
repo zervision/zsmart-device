@@ -499,10 +499,28 @@ bool ConfigApi::handle(const HttpRequest& req, HttpResponse& resp)
     /* ── 会话 ─────────────────────────────────────────────────────────── */
     if (p == "/api/session") {
         const bool authed = auth_ok(req);
+        Json::Value body(Json::objectValue);
+        body["code"] = 0;
+        body["authenticated"] = authed;
+        body["user"] = authed ? user_ : std::string();
+        /* 登录页展示设备身份（非敏感字段）：型号 / 设备 ID / 固件版本。 */
+        Json::Value cfg;
+        Json::Reader reader;
+        if (reader.parse(read_config(), cfg, false) && cfg.isObject()) {
+            Json::Value dev(Json::objectValue);
+            const Json::Value& device = cfg["device"];
+            const Json::Value& onvif = cfg["onvif"];
+            dev["name"] = device.isObject() ? device["name"].asString() : std::string();
+            dev["model"] = onvif.isObject() ? onvif["model"].asString() : std::string();
+            dev["device_id"] = cfg["device_id"].isString()
+                ? cfg["device_id"].asString() : std::string();
+            dev["firmware"] = onvif.isObject()
+                ? onvif["firmware_version"].asString() : std::string();
+            body["device"] = dev;
+        }
+        Json::FastWriter writer;
         resp.status = 200;
-        resp.body = std::string("{\"code\":0,\"authenticated\":") +
-                    (authed ? "true" : "false") + ",\"user\":\"" +
-                    (authed ? user_ : std::string()) + "\"}";
+        resp.body = writer.write(body);
         return true;
     }
     if (p == "/api/login") {
