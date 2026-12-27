@@ -606,7 +606,18 @@ void test_overrides_diff()
           "diff carries changed leaf");
     CHECK(!diff["streams"]["main"]["encoder"].isMember("mode"),
           "derived encoder.mode excluded from diff");
-    CHECK(!diff.isMember("video_codec"), "derived video_codec excluded from diff");
+    CHECK(!diff.isMember("video_codec"), "unchanged video_codec not in diff");
+
+    /* video_codec 是用户可编辑字段（H264↔H265），必须写入 diff */
+    Json::Value eff2 = eff;
+    eff2["video_codec"] = "h265";
+    std::string diff2_json;
+    CHECK(ipc_mini::config::compute_overrides_diff(dir, fw.write(eff2), diff2_json, err),
+          "compute_overrides_diff with video_codec change succeeds");
+    Json::Value diff2;
+    CHECK(reader.parse(diff2_json, diff2, false) &&
+              diff2["video_codec"].asString() == "h265",
+          "video_codec change carried into overrides diff");
 
     /* 未改动的生效配置 → diff 为空对象 */
     std::string empty_diff;
@@ -629,6 +640,84 @@ void test_derive_exposure_rule()
     CHECK(ipc_mini::config::max_exposure_us_for_fps(0) == 20000, "fps0 -> safe fallback");
 }
 
+/* 新增配置段：OSD 显示内容扩展 / time / device / alarm，及对应校验。 */
+static void test_osd_time_alarm_fields(void)
+{
+    {
+        TempDir dir;
+        write_file(dir.file("config.json"), R"({
+          "device_id": "cam-01",
+          "sensor": {"name": "SC4336P", "width": 2560, "height": 1440, "fps": 30},
+          "streams": {
+            "main": {"osd": {"enable": true, "x": 16, "y": 16, "font_size": 28,
+                             "show_name": true, "name": "Front Door",
+                             "show_date": true, "show_week": true, "show_time": true,
+                             "color": "black"}},
+            "sub": {}, "ai": {}
+          },
+          "device": {"name": "门口摄像机", "number": "88"},
+          "time": {"timezone": "UTC0", "ntp_enable": false, "sync_interval_sec": 300},
+          "alarm": {"sound_enable": true}
+        })");
+        RuntimeConfig cfg;
+        std::string err;
+        ConfigDiagnostics diag;
+        CHECK(load_runtime_config(dir.path, cfg, err, &diag), "extended config loads");
+        const auto& osd = cfg.streams.main.osd;
+        CHECK(osd.enable && osd.show_name && osd.name == "Front Door" &&
+              osd.show_week && osd.color == "black", "osd extended fields parsed");
+        CHECK(osd.show_date && osd.show_time && !cfg.streams.sub.osd.show_name,
+              "osd defaults for sub stream");
+        CHECK(cfg.device_info.name == "门口摄像机" && cfg.device_info.number == "88",
+              "device info parsed");
+        CHECK(cfg.time.timezone == "UTC0" && !cfg.time.ntp_enable &&
+              cfg.time.sync_interval_sec == 300 && cfg.time.ntp_server == "ntp.aliyun.com",
+              "time config parsed");
+        CHECK(cfg.alarm.sound_enable, "alarm config parsed");
+        CHECK(!contains(diag.warnings, "未知键"), "no unknown-key warnings");
+    }
+    {
+        TempDir dir;
+        write_file(dir.file("config.json"), R"({
+          "sensor": {"name": "S", "width": 2560, "height": 1440, "fps": 30},
+          "streams": {"main": {"osd": {"enable": true, "show_date": false,
+                                       "show_week": false, "show_time": false}},
+                      "sub": {}, "ai": {}},
+          "time": {"sync_interval_sec": 10}
+        })");
+        RuntimeConfig cfg;
+        std::string err;
+        CHECK(!load_runtime_config(dir.path, cfg, err), "empty osd content rejected");
+        CHECK(err.find("至少需要选择一项显示内容") != std::string::npos,
+              "osd empty content error message");
+    }
+    {
+        TempDir dir;
+        write_file(dir.file("config.json"), R"({
+          "sensor": {"name": "S", "width": 2560, "height": 1440, "fps": 30},
+          "streams": {"main": {}, "sub": {}, "ai": {}},
+          "time": {"sync_interval_sec": 10}
+        })");
+        RuntimeConfig cfg;
+        std::string err;
+        CHECK(!load_runtime_config(dir.path, cfg, err), "bad interval rejected");
+        CHECK(err.find("time.sync_interval_sec") != std::string::npos,
+              "interval error message");
+    }
+    {
+        TempDir dir;
+        write_file(dir.file("config.json"), R"({
+          "sensor": {"name": "S", "width": 2560, "height": 1440, "fps": 30},
+          "streams": {"main": {"osd": {"enable": true, "color": "red"}}, "sub": {}, "ai": {}}
+        })");
+        RuntimeConfig cfg;
+        std::string err;
+        CHECK(!load_runtime_config(dir.path, cfg, err), "bad osd color rejected");
+        CHECK(err.find("color 只能是 white 或 black") != std::string::npos,
+              "osd color error message");
+    }
+}
+
 int main(void)
 {
     test_minimal_and_derived_defaults();
@@ -640,6 +729,7 @@ int main(void)
     test_legacy_aliases_and_paths();
     test_device_capability_validation();
     test_neutral_rc_mode();
+    test_osd_time_alarm_fields();
     test_overrides_diff();
     test_derive_exposure_rule();
 

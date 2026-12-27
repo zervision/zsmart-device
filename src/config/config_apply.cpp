@@ -114,6 +114,8 @@ std::string ConfigApplier::apply()
     }
     std::vector<std::string> record_hot_fields;
     std::vector<std::string> record_restart_fields;
+    std::vector<std::string> time_fields;
+    std::vector<std::string> items_applied;
     for (const auto& path : changed) {
         if (path == "events") {
             if (hooks_.update_rules) {
@@ -142,6 +144,29 @@ std::string ConfigApplier::apply()
             path.rfind("audio.", 0) == 0) {
             continue;
         }
+        /* 设备信息（管理台展示用，无运行期副作用）。 */
+        if (path.rfind("device.", 0) == 0) {
+            out["applied"].append(path);
+            continue;
+        }
+        /* 系统时间：时区立即生效 + 触发 NTP 校时。 */
+        if (path.rfind("time.", 0) == 0) {
+            if (hooks_.apply_time) {
+                time_fields.push_back(path);
+            } else {
+                out["need_restart"].append(path);
+            }
+            continue;
+        }
+        /* 报警联动。 */
+        if (path.rfind("alarm.", 0) == 0) {
+            if (hooks_.apply_alarm) {
+                items_applied.push_back(path);
+            } else {
+                out["need_restart"].append(path);
+            }
+            continue;
+        }
         /* 派生字段，不是独立配置项。 */
         if (path == "video_codec" || path == "audio_codec") {
             continue;
@@ -150,6 +175,18 @@ std::string ConfigApplier::apply()
     }
     for (const auto& f : record_restart_fields) {
         out["need_restart"].append(f);
+    }
+    for (const auto& f : items_applied) {
+        out["applied"].append(f);
+    }
+    if (!time_fields.empty() && hooks_.apply_time) {
+        hooks_.apply_time(next.time);
+        for (const auto& f : time_fields) {
+            out["applied"].append(f);
+        }
+    }
+    if (!items_applied.empty() && hooks_.apply_alarm) {
+        hooks_.apply_alarm(next.alarm);
     }
     if (!record_hot_fields.empty()) {
         if (hooks_.apply_record && hooks_.set_record_keep_active && hooks_.set_feeder_active) {

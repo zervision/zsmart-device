@@ -288,7 +288,8 @@ std::string write_effective_zms_ini(const std::string& src_ini,
         sec.values.emplace_back("firmware_version", o.firmware_version);
         sec.values.emplace_back("serial_number", o.serial_number);
         sec.values.emplace_back("hardware_id", o.hardware_id);
-        sec.values.emplace_back("hostname", o.hostname);
+        sec.values.emplace_back("hostname",
+                                o.hostname.empty() ? cfg.device_info.name : o.hostname);
         sec.values.emplace_back("scopes", o.scopes);
         sec.values.emplace_back("streams", o.streams);
         sec.values.emplace_back("default_width", std::to_string(o.default_width));
@@ -313,7 +314,10 @@ std::string write_effective_zms_ini(const std::string& src_ini,
         sec.values.emplace_back("domain", g.domain);
         sec.values.emplace_back("user", g.user);
         sec.values.emplace_back("password", g.password);
-        sec.values.emplace_back("device_name", g.device_name);
+        /* 设备名称单一来源：已配置 device.name 时 GB28181/ONVIF 统一沿用，不再各配一份 */
+        const std::string dev_name =
+            cfg.device_info.name.empty() ? g.device_name : cfg.device_info.name;
+        sec.values.emplace_back("device_name", dev_name);
         sec.values.emplace_back("manufacturer", g.manufacturer);
         sec.values.emplace_back("model", g.model);
         sec.values.emplace_back("app", g.app);

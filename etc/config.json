@@ -22,7 +22,7 @@
   "profile": "security",
 
   // ★ 设备唯一标识：signaling.device_id / webrtc.room 未单独指定时由它填充
-  "device_id": "door-1",
+  "device_id": "ZV-SN16854232",
 
   "signaling": {
     // ★ 云端 zsignal 信令地址（ws:// 或 wss://）
@@ -32,6 +32,6 @@
   "record": {
     // 录像目录：建议独立盘绝对路径（security 场景默认开启录像）
     "directory": "/mnt/sdcard/record"
-    // 可选：录像上传地址，例 "upload_url": "http://CHANGE_ME:8089/record/door-1"
+    // 可选：录像上传地址，例 "upload_url": "http://CHANGE_ME:8089/record/ZV-SN16854232"
   }
 }

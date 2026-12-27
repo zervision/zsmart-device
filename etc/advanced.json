@@ -11,7 +11,7 @@
   "webrtc": {
     "enable": true,
     // ★ 直连信令地址（ws:// 或 wss://）；接 zsignal 时用 config.json 的 signaling.url
-    "signaling_url": "ws://CHANGE_ME:8089/ws",
+    "signaling_url": "",                // 留空沿用 signaling.url（同一信令服务）
     "signaling_token": "",
     // 房间名：未写时取顶层 device_id
     "preview": "sub",                  // 预览流：main | sub | ai
@@ -33,7 +33,7 @@
     "token": "",
     // device_id 未写时取顶层 device_id
     "app": "live",
-    "streams": ["main"],               // 上报给云端的流列表（1..4 个）
+    "streams": ["main", "sub"],       // 上报给云端的流列表（1..4 个）；观看端可切主子码流
     // video_codec / audio_codec 由场景的 video_codec / audio_codec 自动派生
     "ai_detect": true,                 // AI 检测框事件转发开关
     "heartbeat_sec": 0,                // 应用层心跳间隔（秒，0=由 zsignal 默认）
@@ -76,7 +76,7 @@
     "user": "admin",
     "password": "admin123",
     "manufacturer": "zeroo",
-    "model": "zsmart-camera",
+    "model": "ZV-SC4336P",
     "firmware_version": "1.0.0",
     "serial_number": "",
     "hardware_id": "zsmart",
@@ -102,15 +102,34 @@
     "domain": "3402000000",
     "user": "34020000001320000001",
     "password": "change-me",
-    "device_name": "zsmart-camera",
+    "device_name": "ZV-SC4336P",
     "manufacturer": "zeroo",
-    "model": "zsmart-camera",
+    "model": "ZV-SC4336P",
     "app": "live",
     "stream": "main",
     "keepalive_sec": 60,
     "expires": 3600,
     "rtp_port_min": 40000,
     "rtp_port_max": 40099
+  },
+
+  // ── 设备信息（管理台「基本信息」展示，不影响媒体管线）────────────────────
+  "device": {
+    "name": "",
+    "number": ""
+  },
+
+  // ── 系统时间：POSIX TZ 字符串（CST-8=北京时间）+ SNTP 自动校时 ──────────────
+  "time": {
+    "timezone": "CST-8",
+    "ntp_enable": true,
+    "ntp_server": "ntp.aliyun.com",
+    "sync_interval_sec": 3600
+  },
+
+  // ── 报警联动：事件触发时经板载扬声器播放提示音 ──────────────────────────────
+  "alarm": {
+    "sound_enable": false
   },
 
   // ── 事件规则：区域入侵（polygon + min_dwell_ms）/ 越界（line_a/line_b + direction）──

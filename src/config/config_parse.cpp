@@ -76,7 +76,52 @@ bool parse_osd(const Json::Value& object, const char* where,
     return optional_bool(object, where, "enable", true, osd.enable, error) &&
         optional_int(object, where, "x", 32, osd.x, error) &&
         optional_int(object, where, "y", 32, osd.y, error) &&
-        optional_int(object, where, "font_size", 32, osd.font_size, error);
+        optional_int(object, where, "name_x", -1, osd.name_x, error) &&
+        optional_int(object, where, "name_y", -1, osd.name_y, error) &&
+        optional_int(object, where, "font_size", 32, osd.font_size, error) &&
+        optional_bool(object, where, "show_name", false, osd.show_name, error) &&
+        optional_string(object, where, "name", "", osd.name, error) &&
+        optional_bool(object, where, "show_date", true, osd.show_date, error) &&
+        optional_bool(object, where, "show_week", false, osd.show_week, error) &&
+        optional_bool(object, where, "show_time", true, osd.show_time, error) &&
+        optional_string(object, where, "color", "white", osd.color, error);
+}
+
+bool parse_device_info(const Json::Value& object, const char* where,
+                       DeviceInfoConfig& dev, std::string& error)
+{
+    if (!object.isObject()) {
+        error = std::string(where) + " must be an object";
+        return false;
+    }
+    return optional_string(object, where, "name", "", dev.name, error) &&
+        optional_string(object, where, "number", "", dev.number, error);
+}
+
+bool parse_time_config(const Json::Value& object, const char* where,
+                       TimeConfig& time, std::string& error)
+{
+    if (!object.isObject()) {
+        error = std::string(where) + " must be an object";
+        return false;
+    }
+    return optional_string(object, where, "timezone", "CST-8", time.timezone, error) &&
+        optional_bool(object, where, "ntp_enable", true, time.ntp_enable, error) &&
+        optional_string(object, where, "ntp_server", "ntp.aliyun.com",
+                        time.ntp_server, error) &&
+        optional_int(object, where, "sync_interval_sec", 3600,
+                     time.sync_interval_sec, error);
+}
+
+bool parse_alarm_config(const Json::Value& object, const char* where,
+                        AlarmConfig& alarm, std::string& error)
+{
+    if (!object.isObject()) {
+        error = std::string(where) + " must be an object";
+        return false;
+    }
+    return optional_bool(object, where, "sound_enable", false,
+                         alarm.sound_enable, error);
 }
 
 bool parse_ai_stream(const Json::Value& object, const char* where,
@@ -149,12 +194,11 @@ bool parse_webrtc(const Json::Value& object, const char* where,
         return false;
     }
     if (!optional_bool(object, where, "enable", true, webrtc.enable, error) ||
-        !optional_string(object, where, "signaling_url",
-                         "ws://127.0.0.1:8089/ws", webrtc.signaling_url,
-                         error) ||
+        !optional_string(object, where, "signaling_url", "",
+                         webrtc.signaling_url, error) ||
         !optional_string(object, where, "signaling_token", "",
                          webrtc.signaling_token, error) ||
-        !optional_string(object, where, "room", "door-1", webrtc.room,
+        !optional_string(object, where, "room", "ZV-SN16854232", webrtc.room,
                          error) ||
         !optional_string(object, where, "preview", "sub", webrtc.preview,
                          error) ||
@@ -254,7 +298,7 @@ bool parse_signaling(const Json::Value& object, const char* where,
     if (!optional_bool(object, where, "enable", false, sig.enable, error) ||
         !optional_string(object, where, "url", "", sig.url, error) ||
         !optional_string(object, where, "token", "", sig.token, error) ||
-        !optional_string(object, where, "device_id", "door-1", sig.device_id, error) ||
+        !optional_string(object, where, "device_id", "ZV-SN16854232", sig.device_id, error) ||
         !optional_string(object, where, "app", "live", sig.app, error) ||
         !parse_string_list(object, where, "streams", {"main"}, sig.streams, error) ||
         !optional_string(object, where, "video_codec", "h264", sig.video_codec, error) ||
@@ -337,7 +381,7 @@ bool parse_onvif(const Json::Value& object, const char* where,
         optional_string(object, where, "user", "admin", o.user, error) &&
         optional_string(object, where, "password", "admin123", o.password, error) &&
         optional_string(object, where, "manufacturer", "zeroo", o.manufacturer, error) &&
-        optional_string(object, where, "model", "zsmart-camera", o.model, error) &&
+        optional_string(object, where, "model", "ZV-SC4336P", o.model, error) &&
         optional_string(object, where, "firmware_version", "1.0.0", o.firmware_version, error) &&
         optional_string(object, where, "serial_number", "", o.serial_number, error) &&
         optional_string(object, where, "hardware_id", "zsmart", o.hardware_id, error) &&
@@ -372,9 +416,9 @@ bool parse_gb28181(const Json::Value& object, const char* where,
         optional_string(object, where, "domain", "3402000000", g.domain, error) &&
         optional_string(object, where, "user", "34020000001320000001", g.user, error) &&
         optional_string(object, where, "password", "change-me", g.password, error) &&
-        optional_string(object, where, "device_name", "zsmart-camera", g.device_name, error) &&
+        optional_string(object, where, "device_name", "ZV-SC4336P", g.device_name, error) &&
         optional_string(object, where, "manufacturer", "zeroo", g.manufacturer, error) &&
-        optional_string(object, where, "model", "zsmart-camera", g.model, error) &&
+        optional_string(object, where, "model", "ZV-SC4336P", g.model, error) &&
         optional_string(object, where, "app", "live", g.app, error) &&
         optional_string(object, where, "stream", "main", g.stream, error) &&
         optional_int(object, where, "keepalive_sec", 60, g.keepalive_sec, error) &&
@@ -529,6 +573,19 @@ bool parse_merged_config(const Json::Value& root, RuntimeConfig& config,
         return false;
     }
 
+    if (root.isMember("device") &&
+        !parse_device_info(root["device"], "device", config.device_info, error)) {
+        return false;
+    }
+    if (root.isMember("time") &&
+        !parse_time_config(root["time"], "time", config.time, error)) {
+        return false;
+    }
+    if (root.isMember("alarm") &&
+        !parse_alarm_config(root["alarm"], "alarm", config.alarm, error)) {
+        return false;
+    }
+
     if (root.isMember("audio")) {
         const Json::Value& audio = root["audio"];
         if (!audio.isObject()) {
@@ -629,6 +686,10 @@ bool parse_merged_config(const Json::Value& root, RuntimeConfig& config,
     if (root.isMember("signaling") &&
         !parse_signaling(root["signaling"], "signaling", config.signaling, error)) {
         return false;
+    }
+    /* 管理台预览与云平台共用信令服务：webrtc.signaling_url 留空时沿用 signaling.url */
+    if (config.webrtc.signaling_url.empty()) {
+        config.webrtc.signaling_url = config.signaling.url;
     }
     if (root.isMember("push") &&
         !parse_push(root["push"], "push", config.push, error)) {

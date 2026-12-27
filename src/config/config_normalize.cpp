@@ -369,6 +369,7 @@ const std::set<std::string>& allowed_top_keys()
         "profile", "device_id", "video_codec", "audio_codec",
         "sensor", "audio", "streams", "record", "webrtc",
         "signaling", "push", "web", "onvif", "gb28181", "events",
+        "device", "time", "alarm",
     };
     return keys;
 }
@@ -392,7 +393,14 @@ const std::set<std::string>* allowed_children(const std::string& path)
     };
     static const std::set<std::string> osd = {
         "enable", "x", "y", "font_size",
+        "name_x", "name_y",
+        "show_name", "name", "show_date", "show_week", "show_time", "color",
     };
+    static const std::set<std::string> device_info = {"name", "number"};
+    static const std::set<std::string> time = {
+        "timezone", "ntp_enable", "ntp_server", "sync_interval_sec",
+    };
+    static const std::set<std::string> alarm = {"sound_enable"};
     static const std::set<std::string> ai = {
         "enable", "start", "engine", "model", "acl",
         "width", "height", "fps", "idle_stop_sec",
@@ -448,6 +456,9 @@ const std::set<std::string>* allowed_children(const std::string& path)
         return &allowed_top_keys();
     }
     if (path == "sensor") return &sensor;
+    if (path == "device") return &device_info;
+    if (path == "time") return &time;
+    if (path == "alarm") return &alarm;
     if (path == "audio") return &audio;
     if (path == "streams") return &streams;
     if (path == "streams.main" || path == "streams.sub") return &encoded_stream;

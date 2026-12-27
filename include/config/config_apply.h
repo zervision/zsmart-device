@@ -40,6 +40,10 @@ struct ConfigApplyHooks {
     std::function<void(bool)> set_feeder_active;
     /** 当前是否有推流会话（关闭录制时决定是否保留喂流激活）；空 = 无推流。 */
     std::function<bool()> bridge_pushing;
+    /** 系统时间（时区/NTP）热应用；空 = time.* 变更记为 need_restart。 */
+    std::function<void(const TimeConfig&)> apply_time;
+    /** 报警联动热应用；空 = alarm.* 变更记为 need_restart。 */
+    std::function<void(const AlarmConfig&)> apply_alarm;
 };
 
 /**

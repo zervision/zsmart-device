@@ -165,9 +165,10 @@ bool validate_config(const RuntimeConfig& config, std::string& error,
     }
 
     const auto& webrtc = config.webrtc;
-    if (webrtc.signaling_url.empty() || webrtc.signaling_url.size() > 2048 ||
-        (webrtc.signaling_url.rfind("ws://", 0) != 0 &&
-         webrtc.signaling_url.rfind("wss://", 0) != 0)) {
+    if (!webrtc.signaling_url.empty() &&
+        (webrtc.signaling_url.size() > 2048 ||
+         (webrtc.signaling_url.rfind("ws://", 0) != 0 &&
+          webrtc.signaling_url.rfind("wss://", 0) != 0))) {
         error = "webrtc.signaling_url 必须是 ws:// 或 wss:// 地址（≤2048 字节）";
         return false;
     }
@@ -199,6 +200,62 @@ bool validate_config(const RuntimeConfig& config, std::string& error,
     if (sub.osd.enable &&
         (sub.osd.x < 0 || sub.osd.y < 0 || !positive(sub.osd.font_size))) {
         error = "streams.sub.osd 的 x/y 不能为负、font_size 必须为正整数";
+        return false;
+    }
+    const auto check_osd = [](const TimeOsdConfig& osd, const char* where,
+                              std::string& out) {
+        if (!osd.enable) {
+            return true;
+        }
+        if (osd.color != "white" && osd.color != "black") {
+            out = std::string(where) + ".color 只能是 white 或 black";
+            return false;
+        }
+        if (osd.name.size() > 64) {
+            out = std::string(where) + ".name 不能超过 64 字节";
+            return false;
+        }
+        if (osd.x < 0 || osd.y < 0 || osd.x > 8192 || osd.y > 8192) {
+            out = std::string(where) + " 坐标超出范围";
+            return false;
+        }
+        if ((osd.name_x < -1 || osd.name_y < -1 || osd.name_x > 8192 ||
+             osd.name_y > 8192)) {
+            out = std::string(where) + " 名称坐标超出范围";
+            return false;
+        }
+        if (!osd.show_date && !osd.show_time &&
+            !(osd.show_name && !osd.name.empty())) {
+            out = std::string(where) + " 至少需要选择一项显示内容";
+            return false;
+        }
+        return true;
+    };
+    if (!check_osd(main.osd, "streams.main.osd", error) ||
+        !check_osd(sub.osd, "streams.sub.osd", error)) {
+        return false;
+    }
+
+    const auto& time = config.time;
+    if (time.timezone.empty() || time.timezone.size() > 64) {
+        error = "time.timezone 不能为空且 ≤64 字节（如 CST-8）";
+        return false;
+    }
+    if (time.ntp_enable &&
+        (time.ntp_server.empty() || time.ntp_server.size() > 255)) {
+        error = "time.ntp_server 不能为空且 ≤255 字节";
+        return false;
+    }
+    if (time.sync_interval_sec < 60 || time.sync_interval_sec > 86400) {
+        error = "time.sync_interval_sec 必须在 60..86400";
+        return false;
+    }
+    if (config.device_info.name.size() > 64) {
+        error = "device.name 不能超过 64 字节";
+        return false;
+    }
+    if (config.device_info.number.size() > 64) {
+        error = "device.number 不能超过 64 字节";
         return false;
     }
 

@@ -37,30 +37,30 @@
   // ── 码流 ─────────────────────────────────────────────────────────────────
   "streams": {
     "main": {
-      // 主码流：智能家居 1920x1080@15 H265 AVBR 2048 kbps
+      // 主码流：智能家居 1280x720@15 H265 AVBR 1024 kbps
       "enable": true,
       "start": "boot",             // boot=开机即出流 | on_demand=按需
       "encoder": {
         // mode 由 video_codec + rc_mode 派生（H265_AVBR）
         "rc_mode": "avbr",
-        "width": 1920,
-        "height": 1080,
+        "width": 1280,
+        "height": 720,
         "fps": 15,
-        "bitrate_kbps": 2048,
+        "bitrate_kbps": 1024,
         "svc": false
       },
       "osd": { "enable": true, "x": 32, "y": 32, "font_size": 32 }
     },
     "sub": {
-      // 子码流：智能家居标准 1280x720@15 H265 512 kbps
+      // 子码流：智能家居标准 704x576@15 H265 256 kbps
       "enable": true,
       "start": "on_demand",
       "encoder": {
         "rc_mode": "avbr",
-        "width": 1280,
-        "height": 720,
+        "width": 704,
+        "height": 576,
         "fps": 15,
-        "bitrate_kbps": 512
+        "bitrate_kbps": 256
       },
       "osd": { "enable": true, "x": 32, "y": 32, "font_size": 32 }
     },

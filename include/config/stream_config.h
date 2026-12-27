@@ -25,11 +25,26 @@ inline int stream_id_from_name(const std::string& name)
     return -1;
 }
 
+/**
+ * OSD 叠加：时间（日期/时间，左上角）与通道名称（右下角）两块独立定位的叠加层。
+ * 位置以像素计；名称位置 name_x/name_y 为负表示自动贴右下角。
+ * 字体只有 DejaVuSans（无中文字形），通道名与星期请用 ASCII。
+ */
 struct TimeOsdConfig {
     bool enable{false};
     int x{32};
     int y{32};
+    /** 通道名称位置；默认 -1 = 自动右下角。 */
+    int name_x{-1};
+    int name_y{-1};
     int font_size{32};
+    bool show_name{false};
+    std::string name;
+    bool show_date{true};
+    bool show_week{false};
+    bool show_time{true};
+    /** 文字颜色：white（白字黑描边）| black（黑字白描边）。 */
+    std::string color{"white"};
 };
 
 struct EncodedStreamConfig {

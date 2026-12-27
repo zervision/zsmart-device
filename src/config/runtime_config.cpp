@@ -275,11 +275,11 @@ bool json_diff_node(const Json::Value& eff, const Json::Value& base, Json::Value
 bool is_derived_key(const std::string& path)
 {
     static const char* const kDerived[] = {
-        "video_codec",
         "audio_codec",
         "signaling.video_codec",
         "signaling.audio_codec",
         "signaling.device_id",
+        "webrtc.signaling_url",
         "push.stream_id",
         "streams.main.encoder.mode",
         "streams.sub.encoder.mode",

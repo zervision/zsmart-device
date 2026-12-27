@@ -20,6 +20,28 @@ struct SensorConfig {
     int wdr{0};
 };
 
+/** 设备信息（管理台展示用，不影响媒体管线）。 */
+struct DeviceInfoConfig {
+    std::string name;
+    std::string number;
+};
+
+/** 系统时间（时区 + NTP 自动校时）。 */
+struct TimeConfig {
+    /** POSIX TZ 字符串（如 CST-8、UTC0）。 */
+    std::string timezone{"CST-8"};
+    bool ntp_enable{true};
+    std::string ntp_server{"ntp.aliyun.com"};
+    /** 自动校时周期（秒）。 */
+    int sync_interval_sec{3600};
+};
+
+/** 报警联动。 */
+struct AlarmConfig {
+    /** 事件触发本地声音报警（经板载扬声器播放提示音）。 */
+    bool sound_enable{false};
+};
+
 struct AudioConfig {
     bool enable{false};
     bool microphone{false};
@@ -51,7 +73,7 @@ struct WebRtcConfig {
     bool enable{true};
     std::string signaling_url{"ws://127.0.0.1:8089/ws"};
     std::string signaling_token;
-    std::string room{"door-1"};
+    std::string room{"ZV-SN16854232"};
     std::string preview{"sub"};
     int preview_stream_id{1};
     bool send_detections{true};
@@ -76,7 +98,7 @@ struct SignalingConfig {
     bool enable{false};
     std::string url;
     std::string token;
-    std::string device_id{"door-1"};
+    std::string device_id{"ZV-SN16854232"};
     std::string app{"live"};
     std::vector<std::string> streams{"main"};
     std::string video_codec{"h264"};
@@ -117,7 +139,7 @@ struct OnvifConfig {
     std::string user{"admin"};
     std::string password{"admin123"};
     std::string manufacturer{"zeroo"};
-    std::string model{"zsmart-camera"};
+    std::string model{"ZV-SC4336P"};
     std::string firmware_version{"1.0.0"};
     std::string serial_number;
     std::string hardware_id{"zsmart"};
@@ -143,9 +165,9 @@ struct Gb28181Config {
     std::string domain{"3402000000"};
     std::string user{"34020000001320000001"};
     std::string password{"change-me"};
-    std::string device_name{"zsmart-camera"};
+    std::string device_name{"ZV-SC4336P"};
     std::string manufacturer{"zeroo"};
-    std::string model{"zsmart-camera"};
+    std::string model{"ZV-SC4336P"};
     std::string app{"live"};
     std::string stream{"main"};
     int keepalive_sec{60};
@@ -158,12 +180,15 @@ struct RuntimeConfig {
     /** 场景名（profiles/<profile>.json）；空=未使用场景层。 */
     std::string profile;
     /** 设备唯一标识：未单独配置时填充 signaling.device_id / webrtc.room。 */
-    std::string device_id{"door-1"};
+    std::string device_id{"ZV-SN16854232"};
     /** 生效的视频编码（h264 | h265），由各码流编码模式与顶层 video_codec 归一化得到。 */
     std::string video_codec{"h264"};
     /** 生效的音频编码（aac | g711u），由 audio.codec 与顶层 audio_codec 归一化得到。 */
     std::string audio_codec{"g711u"};
     SensorConfig sensor;
+    DeviceInfoConfig device_info;
+    TimeConfig time;
+    AlarmConfig alarm;
     AudioConfig audio;
     StreamsConfig streams;
     RecordConfig record;
