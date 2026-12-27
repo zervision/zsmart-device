@@ -244,6 +244,8 @@ add_executable(zsmart-device
     src/web/config_api.cpp
     src/web/config_secrets.cpp
     src/record/record_controller.cpp
+    src/system/time_sync.cpp
+    src/system/sound_tone.cpp
     device_adapter/src/ai_stream_publisher.cpp
     device_adapter/src/encoded_frame.cpp
     device_adapter/src/encoded_stream_channel.cpp

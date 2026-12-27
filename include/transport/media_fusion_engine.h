@@ -51,9 +51,14 @@ public:
 
     bool ready() const noexcept { return ready_.load(); }
 
-    /** 把一路 ES 帧写入入站（按 app/stream 惰性创建 publish ingest）。 */
+    /** 把一路 ES 帧写入入站（按 app/stream 惰性创建 publish ingest）。
+     *  不指定流名时写入 Options 默认 app/stream（单流场景）；多流时显式传流名。 */
     void feed_video(const ipc_mini::media::MediaFrame& frame);
     void feed_audio(const ipc_mini::media::MediaFrame& frame);
+    void feed_video(const std::string& app, const std::string& stream,
+                    const ipc_mini::media::MediaFrame& frame);
+    void feed_audio(const std::string& app, const std::string& stream,
+                    const ipc_mini::media::MediaFrame& frame);
 
     /** 启动 WHIP 客户端：把本地 app/stream 推到 url。成功排队返回 true。 */
     bool whip_start(const std::string& url, const std::string& app,

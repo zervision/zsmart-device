@@ -24,6 +24,8 @@
 #include "web/http_server.h"
 #include "web/config_api.h"
 #include "record/record_controller.h"
+#include "system/time_sync.h"
+#include "system/sound_tone.h"
 
 #include <zn/util/log.h>
 #include <zms/core/abi.h>
@@ -40,6 +42,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -49,11 +53,13 @@
 #include <unistd.h>
 #include <ucontext.h>
 #include <limits.h>
+#include <sys/reboot.h>
 #include <sys/stat.h>
 
 namespace {
 
 std::atomic<bool> g_shutdown_requested{false};
+std::atomic<bool> g_stop_complete{false};
 std::mutex g_shutdown_mutex;
 std::condition_variable g_shutdown_cv;
 
@@ -245,6 +251,38 @@ void log_bundle_info(const std::string& install_root)
 }
 
 
+/** 运行期遥测 → JSON（/api/telemetry 响应体）。 */
+std::string telemetry_json(const ipc_mini::core::IDevicePipeline* dev)
+{
+    Json::Value root(Json::objectValue);
+    root["code"] = 0;
+    if (!dev) {
+        root["available"] = false;
+        Json::FastWriter w;
+        return w.write(root);
+    }
+    const auto m = dev->metrics();
+    root["available"] = true;
+    root["exp_time_us"] = static_cast<Json::Int>(m.exp_time_us);
+    root["gain_x1024"] = m.gain_x1024;
+    root["iso"] = m.iso;
+    root["exposure_is_max"] = m.exposure_is_max;
+    root["npu_ms"] = m.npu_ms;
+    Json::Value streams(Json::arrayValue);
+    for (const auto& sm : m.streams) {
+        Json::Value item(Json::objectValue);
+        item["stream_id"] = sm.stream_id;
+        item["fps_actual"] = sm.fps_actual;
+        item["frame_bytes"] = sm.frame_bytes;
+        item["mean_qp"] = sm.mean_qp;
+        item["discard_pics"] = sm.discard_pics;
+        streams.append(item);
+    }
+    root["streams"] = streams;
+    Json::FastWriter w;
+    return w.write(root);
+}
+
 /** 内嵌 Web 管理台：配置 API（保存后走 config_applier 热应用）+ 静态页 HTTP 服务。 */
 struct WebAdmin {
     std::unique_ptr<zsmart::web::ConfigApi> api;
@@ -255,7 +293,8 @@ WebAdmin start_web_admin(const std::string& config_dir,
                          const std::string& zms_ini,
                          const ipc_mini::config::WebConfig& wcfg,
                          const std::string& effective_json,
-                         ipc_mini::config::ConfigApplyHooks apply_hooks)
+                         ipc_mini::config::ConfigApplyHooks apply_hooks,
+                         std::function<void(zsmart::web::ConfigApi&)> setup_api)
 {
     WebAdmin admin;
     if (!wcfg.enable) {
@@ -279,6 +318,9 @@ WebAdmin start_web_admin(const std::string& config_dir,
     wopts.www_root = wcfg.www;
     /* ONVIF 路径前缀合并到管理台 HTTP 端口：反代到引擎内嵌 HTTP（zms.ini [ports] http）。 */
     wopts.proxy.prefix = "/onvif/";
+    if (setup_api) {
+        setup_api(*admin.api);
+    }
     const int zms_http_port = zsmart::record::zms_ini_http_port(zms_ini);
     wopts.proxy.port = zms_http_port > 0 ? zms_http_port : 8080;
     zsmart::web::ConfigApi* api = admin.api.get();
@@ -322,6 +364,11 @@ int main(int argc, char** argv)
         return 1;
     }
     config::resolve_runtime_paths(runtime_config, install_root);
+
+    /* 系统时间：时区 + NTP 自动校时（线程在 app.start 之前就绪，日志时间即正确）。 */
+    system::TimeManager time_manager;
+    time_manager.apply(runtime_config.time);
+    time_manager.start();
     if (runtime_config.streams.ai.enable) {
         {
             const std::string& models = runtime_config.streams.ai.model;
@@ -430,22 +477,59 @@ int main(int argc, char** argv)
     zn_info("[zsmart] zms abi: %s", zms_abi_describe());
     log_bundle_info(install_root);
 
-    auto feeder_owner = std::make_unique<transport::MediaFusionFeederPlugin>(feed_cfg);
-    transport::MediaFusionFeederPlugin* feeder = feeder_owner.get();
-    if (sig_cfg.enable) {
-        /* 按需模式：信令 stream.start 到达后再订阅 MediaSource 并喂流。 */
-        feeder_owner->set_demand_mode(true);
+    /* 信令上报的流列表（如 main、sub）各自一个 feeder：观看端订阅哪一路就按需激活哪一路，
+     * 切换主子码流时两路可同时存在，互不影响。未配置列表时只喂引擎默认流。 */
+    std::vector<std::string> push_streams = sig_cfg.streams;
+    if (push_streams.empty()) {
+        push_streams.push_back(feed_cfg.stream);
     }
-    app.add_protocol(std::move(feeder_owner));
+    std::vector<std::string> feed_streams;
+    for (const auto& name : push_streams) {
+        if (config::stream_id_from_name(name) >= 0) {
+            if (std::find(feed_streams.begin(), feed_streams.end(), name) == feed_streams.end()) {
+                feed_streams.push_back(name);
+            }
+        } else {
+            zn_warn("[zsmart] ignore unknown signaling stream '%s'", name.c_str());
+        }
+    }
+    if (feed_streams.empty()) {
+        feed_streams.push_back(feed_cfg.stream);
+    }
+    std::map<std::string, transport::MediaFusionFeederPlugin*> feeders;
+    transport::MediaFusionFeederPlugin* feeder = nullptr;  // 主码流/引擎默认流
+    for (const auto& name : feed_streams) {
+        transport::MediaFusionFeederPlugin::Config fc = feed_cfg;
+        fc.stream = name;
+        fc.stream_id = config::stream_id_from_name(name);
+        auto owner = std::make_unique<transport::MediaFusionFeederPlugin>(fc);
+        if (sig_cfg.enable) {
+            /* 按需模式：信令 stream.start 到达后再订阅 MediaSource 并喂流。 */
+            owner->set_demand_mode(true);
+        }
+        transport::MediaFusionFeederPlugin* raw = owner.get();
+        app.add_protocol(std::move(owner));
+        feeders[name] = raw;
+        if (name == feed_cfg.stream || !feeder) {
+            feeder = raw;
+        }
+    }
     /* 设备命令/事件通道：把编码参数修改/抓拍/检测事件挂给进程内 zms（ONVIF/GB28181 消费）。 */
     app.add_protocol(std::make_unique<transport::DeviceOpsPlugin>());
 
     std::shared_ptr<transport::MediaFusionBridge> bridge;
     if (sig_cfg.enable) {
-        bridge = std::make_shared<transport::MediaFusionBridge>(
-            feed_cfg.app, feed_cfg.stream,
-            [feeder](bool active) { feeder->set_active(active); },
-            [feeder]() { feeder->request_keyframe(); });
+        std::vector<transport::MediaFusionBridge::StreamFeed> bfeeds;
+        for (const auto& name : feed_streams) {
+            transport::MediaFusionFeederPlugin* fd = feeders[name];
+            transport::MediaFusionBridge::StreamFeed sf;
+            sf.name = name;
+            sf.feed_switch = [fd](bool active) { fd->set_active(active); };
+            sf.keyframe_request = [fd]() { fd->request_keyframe(); };
+            sf.has_frames = [fd]() { return fd->has_video_frames(); };
+            bfeeds.push_back(std::move(sf));
+        }
+        bridge = std::make_shared<transport::MediaFusionBridge>(feed_cfg.app, std::move(bfeeds));
         auto sig_plugin =
             std::make_unique<signaling::SignalingPlugin>(sig_cfg, bridge);
         /* 云端 turn.credentials 到达后刷新引擎 TURN 凭证（替掉配置里的静态账号）。 */
@@ -469,12 +553,36 @@ int main(int argc, char** argv)
     /* 区域入侵规则引擎（跟踪 + 多边形/线段判定）。 */
     const auto rules = runtime_config.events;
     event::AlarmRulePlugin* alarms = nullptr;
-    if (!rules.empty()) {
+    /* 声音报警开关：由配置热应用更新，报警回调只读。 */
+    auto alarm_sound_enabled =
+        std::make_shared<std::atomic<bool>>(runtime_config.alarm.sound_enable);
+    /* 即使启动时没有规则也创建插件，页面新增第一条规则才能热生效。 */
+    {
         auto plugin =
             std::make_unique<event::AlarmRulePlugin>(rules, push.stream);
         alarms = plugin.get();
+        auto* dev = app.device();
+        plugin->set_alarm_callback(
+            [dev, alarm_sound_enabled](const zsmart::event::Rule& rule) {
+                if (!dev || !alarm_sound_enabled->load()) {
+                    return;
+                }
+                static const std::vector<uint8_t> tone =
+                    system::make_g711u_alarm_tone();
+                dev->play_g711u(tone.data(), tone.size());
+                zn_info("[alarm] sound played rule='%s'", rule.name.c_str());
+            });
         app.add_protocol(std::move(plugin));
     }
+    /* AI 检测常驻开关：有事件规则（本地入侵/越界）或开启录像时需要；
+     * 两者任一为真即保持检测运行，避免等云端 ai.subscribe 才出事件。 */
+    auto alarm_keep_ai = std::make_shared<std::atomic<bool>>(!rules.empty());
+    auto record_keep_ai = std::make_shared<std::atomic<bool>>(false);
+    auto sync_ai_keep_active = [dev = app.device(), alarm_keep_ai, record_keep_ai] {
+        if (dev) {
+            dev->set_ai_keep_active(alarm_keep_ai->load() || record_keep_ai->load());
+        }
+    };
 
     /* 本地录像事件落盘：检测目标框进存储事件库（桌面回放可叠加/标事件时段）。 */
     auto rec_event_owner = std::make_unique<event::RecordEventPlugin>();
@@ -489,14 +597,17 @@ int main(int argc, char** argv)
     std::fflush(stdout);
 
     /* 关键帧闭环：收到 PLI（观看端丢包/加入）→ 编码器动态 IDR，不回放旧 GOP。 */
-    if (app.device() && feed_cfg.stream_id >= 0) {
+    if (app.device() && !feeders.empty()) {
         const std::string cb_app = feed_cfg.app;
-        const std::string cb_stream = feed_cfg.stream;
         transport::MediaFusionEngine::MediaCallbacks mc;
-        mc.on_keyframe_request = [feeder, cb_app, cb_stream](const std::string& app,
-                                                             const std::string& stream) {
-            if (feeder && app == cb_app && stream == cb_stream) {
-                feeder->request_keyframe();
+        mc.on_keyframe_request = [feeders, cb_app](const std::string& app,
+                                                   const std::string& stream) {
+            if (app != cb_app) {
+                return;
+            }
+            auto it = feeders.find(stream);
+            if (it != feeders.end() && it->second) {
+                it->second->request_keyframe();
                 zn_debug("[zsmart] PLI -> encoder IDR stream=%s", stream.c_str());
             }
         };
@@ -519,10 +630,11 @@ int main(int argc, char** argv)
         }
         rec_events->set_recording(rec.ok, runtime_config.record.stream);
         if (rec.ok) {
-            if (auto* dev = app.device()) {
-                dev->set_ai_keep_active(true);
-            }
+            record_keep_ai->store(true);
+            sync_ai_keep_active();
         }
+    } else {
+        sync_ai_keep_active();
     }
 
     /* 内嵌 Web 管理台（HTTP + 配置 API + 静态 SPA）。 */
@@ -541,35 +653,59 @@ int main(int argc, char** argv)
         };
     }
     if (alarms) {
-        apply_hooks.update_rules = [alarms](const std::vector<event::Rule>& rules) {
-            alarms->update_rules(rules);
-        };
+        apply_hooks.update_rules =
+            [alarms, alarm_keep_ai, sync_ai_keep_active](const std::vector<event::Rule>& rules) {
+                alarms->update_rules(rules);
+                alarm_keep_ai->store(!rules.empty());
+                sync_ai_keep_active();
+            };
     }
     if (feeder) {
         auto* rec = &recorder;
         auto* fd = feeder;
-        auto* device = app.device();
-        apply_hooks.apply_record = [rec, rec_events, device](const config::RecordConfig& rc) {
-            const auto r = rec->apply(rc);
-            config::RecordApplyOutcome out;
-            out.ok = r.ok;
-            out.msg = r.msg;
-            /* 事件上报与 AI 常驻跟录像开关联动（热生效）。 */
-            rec_events->set_recording(r.ok && rc.enable, rc.stream);
-            if (device) {
-                device->set_ai_keep_active(r.ok && rc.enable);
-            }
-            return out;
-        };
+        apply_hooks.apply_record =
+            [rec, rec_events, record_keep_ai, sync_ai_keep_active](const config::RecordConfig& rc) {
+                const auto r = rec->apply(rc);
+                config::RecordApplyOutcome out;
+                out.ok = r.ok;
+                out.msg = r.msg;
+                /* 事件上报与 AI 常驻跟录像开关联动（热生效）。 */
+                rec_events->set_recording(r.ok && rc.enable, rc.stream);
+                record_keep_ai->store(r.ok && rc.enable);
+                sync_ai_keep_active();
+                return out;
+            };
         apply_hooks.set_record_keep_active = [fd](bool on) { fd->set_keep_active(on); };
         apply_hooks.set_feeder_active = [fd](bool on) { fd->set_active(on); };
         apply_hooks.bridge_pushing = [bridge] {
             return bridge && bridge->pushing();
         };
     }
+    apply_hooks.apply_time = [&time_manager](const config::TimeConfig& tc) {
+        time_manager.apply(tc);
+    };
+    apply_hooks.apply_alarm = [alarm_sound_enabled](const config::AlarmConfig& a) {
+        alarm_sound_enabled->store(a.sound_enable);
+    };
+    const auto setup_api = [dev = app.device()](zsmart::web::ConfigApi& api) {
+        api.set_snapshot_handler([dev](int stream_id, std::vector<uint8_t>& out) {
+            return dev && dev->snapshot_jpeg(0, stream_id, &out);
+        });
+        api.set_telemetry_handler([dev] { return telemetry_json(dev); });
+        api.set_time_set_handler([](int64_t epoch_ms, std::string* err) {
+            return system::TimeManager::set_epoch_ms(epoch_ms, err);
+        });
+        api.set_reboot_handler([] {
+            std::thread([] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+                sync();
+                ::reboot(RB_AUTOBOOT);
+            }).detach();
+        });
+    };
     WebAdmin web_admin =
         start_web_admin(config_dir, feed_cfg.zms_config, wcfg, diag.effective_json,
-                        std::move(apply_hooks));
+                        std::move(apply_hooks), setup_api);
 
     /* 运行期遥测采样（每 5s）：曝光/增益/QP/每帧字节/实测帧率。
      * 调画质（运动模糊/码率）与跨机型对比时看这行，级别 debug。 */
@@ -612,17 +748,30 @@ int main(int argc, char** argv)
     std::fflush(stdout);
     app.stop_media();
 
-    /* 传输层若可能阻塞，加看门狗强制退出。 */
+    /* 传输层若可能阻塞，加看门狗强制退出；正常收尾完成则看门狗自行退出，
+     * 不能抢在引擎/线程收尾前 _exit，否则下一轮启动可能残留硬件与端口状态。 */
     std::thread([] {
-        std::this_thread::sleep_for(std::chrono::seconds(3));
-        std::fprintf(stderr, "[zsmart] stop watchdog fired — forcing exit\n");
-        _exit(1);
+        for (int i = 0; i < 80; ++i) {
+            if (g_stop_complete.load()) {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (!g_stop_complete.load()) {
+            std::fprintf(stderr, "[zsmart] stop watchdog fired — forcing exit\n");
+            _exit(1);
+        }
     }).detach();
 
     app.stop_network();
+    /* 显式关闭进程内媒体引擎（zms/WebRTC 线程与端口），不要留到静态析构阶段
+     * 被看门狗打断。 */
+    transport::MediaFusionEngine::instance().shutdown();
     if (web_admin.server) {
         web_admin.server->stop();
     }
+    time_manager.stop();
+    g_stop_complete.store(true);
     std::printf("[zsmart] stopped cleanly\n");
     return 0;
 }

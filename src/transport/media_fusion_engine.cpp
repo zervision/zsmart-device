@@ -147,10 +147,21 @@ zms_live_ingest* MediaFusionEngine::ensure_ingest(const std::string& app,
 
 void MediaFusionEngine::feed_video(const ipc_mini::media::MediaFrame& frame)
 {
+    feed_video(opts_.app, opts_.stream, frame);
+}
+
+void MediaFusionEngine::feed_audio(const ipc_mini::media::MediaFrame& frame)
+{
+    feed_audio(opts_.app, opts_.stream, frame);
+}
+
+void MediaFusionEngine::feed_video(const std::string& app, const std::string& stream,
+                                   const ipc_mini::media::MediaFrame& frame)
+{
     if (!ready_.load()) {
         return;
     }
-    zms_live_ingest* in = ensure_ingest(opts_.app, opts_.stream);
+    zms_live_ingest* in = ensure_ingest(app, stream);
     if (!in) {
         return;
     }
@@ -164,12 +175,13 @@ void MediaFusionEngine::feed_video(const ipc_mini::media::MediaFrame& frame)
     }
 }
 
-void MediaFusionEngine::feed_audio(const ipc_mini::media::MediaFrame& frame)
+void MediaFusionEngine::feed_audio(const std::string& app, const std::string& stream,
+                                   const ipc_mini::media::MediaFrame& frame)
 {
     if (!ready_.load()) {
         return;
     }
-    zms_live_ingest* in = ensure_ingest(opts_.app, opts_.stream);
+    zms_live_ingest* in = ensure_ingest(app, stream);
     if (!in) {
         return;
     }
@@ -420,6 +432,7 @@ void MediaFusionEngine::shutdown()
         server_ = nullptr;
     }
     ready_.store(false);
+    init_tried_.store(false);
     zn_info("[zms] engine shutdown");
 }
 

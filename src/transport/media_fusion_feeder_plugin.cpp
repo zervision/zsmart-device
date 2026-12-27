@@ -129,6 +129,10 @@ bool MediaFusionFeederPlugin::set_active(bool on)
         if (active_.load()) {
             return true;
         }
+        /* 每次激活重新计数：等待首帧/关键帧的逻辑只看本次激活后的帧。 */
+        video_frames_.store(0);
+        audio_frames_.store(0);
+        video_keyframes_.store(0);
         active_.store(true);
         zn_info("[zms-feed] active: app=%s stream=%s stream_id=%d", cfg_.app.c_str(),
                 cfg_.stream.c_str(), cfg_.stream_id);
@@ -187,7 +191,7 @@ void MediaFusionFeederPlugin::on_video(
     if (!active_.load()) {
         return;
     }
-    MediaFusionEngine::instance().feed_video(*frame);
+    MediaFusionEngine::instance().feed_video(cfg_.app, cfg_.stream, *frame);
 }
 
 void MediaFusionFeederPlugin::on_audio(
@@ -205,7 +209,7 @@ void MediaFusionFeederPlugin::on_audio(
     if (!active_.load()) {
         return;
     }
-    MediaFusionEngine::instance().feed_audio(*frame);
+    MediaFusionEngine::instance().feed_audio(cfg_.app, cfg_.stream, *frame);
 }
 
 void MediaFusionFeederPlugin::stop()

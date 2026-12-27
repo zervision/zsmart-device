@@ -7,9 +7,11 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <vector>
 
 namespace zsmart::web {
 namespace {
@@ -19,6 +21,33 @@ int64_t now_ms()
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch())
         .count();
+}
+
+/** 墙钟时间（Unix 纪元毫秒），与 now_ms 的单调时钟不同。 */
+int64_t wall_ms()
+{
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch())
+        .count();
+}
+
+/** 取 query 里的单个参数值（仅需 main/sub 这类短值，不做 URL 解码）。 */
+std::string query_value(const std::string& query, const std::string& key)
+{
+    size_t pos = 0;
+    while (pos < query.size()) {
+        size_t end = query.find('&', pos);
+        if (end == std::string::npos) {
+            end = query.size();
+        }
+        const size_t eq = query.find('=', pos);
+        if (eq != std::string::npos && eq < end &&
+            query.compare(pos, eq - pos, key) == 0) {
+            return query.substr(eq + 1, end - eq - 1);
+        }
+        pos = end + 1;
+    }
+    return std::string();
 }
 
 std::string b64decode(const std::string& in)
@@ -346,11 +375,119 @@ std::string ConfigApi::capabilities_json() const
 std::string ConfigApi::status_json() const
 {
     const int64_t up_ms = now_ms() - start_ms_;
-    char buf[128];
+    const char* tz = std::getenv("TZ");
+    char buf[256];
     std::snprintf(buf, sizeof(buf),
-                  "{\"code\":0,\"uptime_s\":%lld,\"now_ms\":%lld}\n",
-                  (long long)(up_ms / 1000), (long long)now_ms());
+                  "{\"code\":0,\"uptime_s\":%lld,\"now_ms\":%lld,"
+                  "\"time_ms\":%lld,\"timezone\":\"%s\"}\n",
+                  (long long)(up_ms / 1000), (long long)now_ms(),
+                  (long long)wall_ms(), tz ? tz : "");
     return std::string(buf);
+}
+
+bool ConfigApi::handle_snapshot(const HttpRequest& req, HttpResponse& resp)
+{
+    if (req.method != "GET") {
+        resp.status = 405;
+        resp.body = "{\"code\":-405,\"msg\":\"GET only\"}";
+        return true;
+    }
+    if (!snapshot_handler_) {
+        resp.status = 503;
+        resp.body = "{\"code\":-503,\"msg\":\"snapshot not available\"}";
+        return true;
+    }
+    const std::string stream = query_value(req.query, "stream");
+    const int stream_id = stream == "main" ? 0 : (stream == "sub" ? 1 : 0);
+    std::vector<uint8_t> jpeg;
+    if (!snapshot_handler_(stream_id, jpeg) || jpeg.empty()) {
+        resp.status = 500;
+        resp.body = "{\"code\":-500,\"msg\":\"snapshot failed\"}";
+        return true;
+    }
+    resp.status = 200;
+    resp.content_type = "image/jpeg";
+    resp.extra_headers.push_back("Cache-Control: no-store");
+    resp.body.assign(reinterpret_cast<const char*>(jpeg.data()), jpeg.size());
+    return true;
+}
+
+bool ConfigApi::handle_telemetry(const HttpRequest& req, HttpResponse& resp)
+{
+    if (req.method != "GET") {
+        resp.status = 405;
+        resp.body = "{\"code\":-405,\"msg\":\"GET only\"}";
+        return true;
+    }
+    if (!telemetry_handler_) {
+        resp.status = 200;
+        resp.body = "{\"code\":0,\"available\":false}\n";
+        return true;
+    }
+    resp.status = 200;
+    resp.body = telemetry_handler_();
+    return true;
+}
+
+bool ConfigApi::handle_time(const HttpRequest& req, HttpResponse& resp)
+{
+    if (req.method == "GET") {
+        char buf[160];
+        const char* tz = std::getenv("TZ");
+        std::snprintf(buf, sizeof(buf),
+                      "{\"code\":0,\"epoch_ms\":%lld,\"timezone\":\"%s\"}\n",
+                      (long long)wall_ms(), tz ? tz : "");
+        resp.status = 200;
+        resp.body = buf;
+        return true;
+    }
+    if (req.method != "POST" && req.method != "PUT") {
+        resp.status = 405;
+        resp.body = "{\"code\":-405,\"msg\":\"GET/POST only\"}";
+        return true;
+    }
+    if (!time_set_handler_) {
+        resp.status = 503;
+        resp.body = "{\"code\":-503,\"msg\":\"time setting not available\"}";
+        return true;
+    }
+    Json::Value root;
+    Json::Reader reader;
+    if (!reader.parse(req.body, root, false) || !root.isObject() ||
+        !root["epoch_ms"].isNumeric()) {
+        resp.status = 400;
+        resp.body = "{\"code\":-400,\"msg\":\"invalid JSON\"}";
+        return true;
+    }
+    std::string err;
+    const int64_t epoch_ms = static_cast<int64_t>(root["epoch_ms"].asDouble());
+    if (!time_set_handler_(epoch_ms, &err)) {
+        resp.status = 500;
+        resp.body = "{\"code\":-500,\"msg\":\"" + err + "\"}";
+        return true;
+    }
+    resp.status = 200;
+    resp.body = "{\"code\":0,\"msg\":\"ok\",\"epoch_ms\":" +
+        std::to_string(wall_ms()) + "}\n";
+    return true;
+}
+
+bool ConfigApi::handle_reboot(const HttpRequest& req, HttpResponse& resp)
+{
+    if (req.method != "POST") {
+        resp.status = 405;
+        resp.body = "{\"code\":-405,\"msg\":\"POST only\"}";
+        return true;
+    }
+    if (!reboot_handler_) {
+        resp.status = 503;
+        resp.body = "{\"code\":-503,\"msg\":\"reboot not available\"}";
+        return true;
+    }
+    reboot_handler_();
+    resp.status = 200;
+    resp.body = "{\"code\":0,\"msg\":\"rebooting\"}\n";
+    return true;
 }
 
 bool ConfigApi::handle(const HttpRequest& req, HttpResponse& resp)
@@ -414,6 +551,24 @@ bool ConfigApi::handle(const HttpRequest& req, HttpResponse& resp)
         resp.status = 200;
         resp.body = status_json();
         return true;
+    }
+    if (p == "/api/snapshot" || p == "/api/telemetry" || p == "/api/time" ||
+        p == "/api/reboot") {
+        if (!auth_ok(req)) {
+            resp.status = 401;
+            resp.body = "{\"code\":-401,\"msg\":\"unauthorized\"}";
+            return true;
+        }
+        if (p == "/api/snapshot") {
+            return handle_snapshot(req, resp);
+        }
+        if (p == "/api/telemetry") {
+            return handle_telemetry(req, resp);
+        }
+        if (p == "/api/time") {
+            return handle_time(req, resp);
+        }
+        return handle_reboot(req, resp);
     }
     if (p == "/api/config") {
         if (!auth_ok(req)) {

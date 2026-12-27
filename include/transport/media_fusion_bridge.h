@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace zsmart::transport {
 
@@ -31,8 +33,16 @@ public:
     using LocalFeedSwitch = std::function<void(bool active)>;
     using KeyframeRequest = std::function<void()>;
 
-    MediaFusionBridge(std::string app, std::string stream, LocalFeedSwitch feed_switch,
-                      KeyframeRequest keyframe_request = {});
+    /** 一路可推的本地流：流名（main/sub）+ 启停本地喂流 + 请求关键帧。 */
+    struct StreamFeed {
+        std::string name;
+        LocalFeedSwitch feed_switch;
+        KeyframeRequest keyframe_request;
+        /** 激活后是否已收到编码帧（按需流需要等源就绪再起 WHIP）。 */
+        std::function<bool()> has_frames;
+    };
+
+    MediaFusionBridge(std::string app, std::vector<StreamFeed> feeds);
     ~MediaFusionBridge() override;
 
     MediaFusionBridge(const MediaFusionBridge&) = delete;
@@ -76,11 +86,15 @@ private:
     void do_p2p_stop(const Task& task);
     void post(Task task);
     bool sleep_interruptible(int ms) const;
+    /** 信令流名 → 本地喂流配置；未登记的流名回退到第一路（兼容单流配置）。 */
+    const StreamFeed* find_feed(const std::string& stream) const;
+    std::string local_stream(const std::string& stream) const;
+    /** 激活喂流后等待首帧（最多 timeout_ms），期间按需重复请求关键帧。 */
+    bool wait_first_frames(const StreamFeed* feed, int timeout_ms);
 
     std::string app_;
-    std::string stream_;  // 本地引擎 app/stream 名
-    LocalFeedSwitch feed_switch_;
-    KeyframeRequest keyframe_request_;
+    std::vector<StreamFeed> feeds_;
+    std::string default_stream_;
 
     std::thread worker_;
     mutable std::mutex mutex_;
@@ -91,9 +105,8 @@ private:
     std::atomic<bool> pushing_{false};
 
     /* 仅工作线程访问 */
-    std::string active_stream_;
-    std::string active_whip_url_;
-    std::set<std::string> p2p_peers_;
+    std::set<std::string> active_streams_;                    // 正在推的本地流名集合
+    std::map<std::string, std::set<std::string>> p2p_peers_;  // 本地流名 -> 对端集合
 
     std::mutex sender_mtx_;
     P2PSender p2p_sender_;  // 由信令插件注入，供引擎回调上行 offer/候选/关闭

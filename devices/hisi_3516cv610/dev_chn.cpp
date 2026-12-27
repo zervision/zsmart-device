@@ -175,38 +175,66 @@ namespace hisilicon{namespace dev{
             return false;
         }
 
-        auto start_time_osd = [](std::shared_ptr<osd_date>& slot,
-                                 const time_osd_options& osd,
-                                 ot_venc_chn venc_chn,
-                                 const char* name) {
+        /* OSD 分两块独立叠加：时间（日期/时间，x/y）与通道名称（name_x/name_y，负值自动右下角）。 */
+        auto start_osd = [](std::shared_ptr<osd_date>& time_slot,
+                            std::shared_ptr<osd_name>& name_slot,
+                            const time_osd_options& osd,
+                            ot_venc_chn venc_chn,
+                            int32_t frame_w,
+                            int32_t frame_h,
+                            const char* name) -> bool {
             if(!osd.enable)
             {
                 return true;
             }
-            slot = std::make_shared<osd_date>(osd.x, osd.y, osd.font_size, venc_chn);
-            if(slot->start())
+            /* OSD 叠加失败不阻断出流：记录错误后跳过该层。 */
+            if(osd.show_date || osd.show_time)
             {
-                return true;
+                time_slot = std::make_shared<osd_date>(osd, venc_chn);
+                time_slot->set_frame_size(frame_w, frame_h);
+                if(!time_slot->start())
+                {
+                    DEV_WRITE_LOG_ERROR("time osd start failed on %s", name);
+                    time_slot.reset();
+                }
             }
-            DEV_WRITE_LOG_ERROR("time osd start failed on %s", name);
-            slot.reset();
-            return false;
+            if(osd.show_name && !osd.name.empty())
+            {
+                name_slot = std::make_shared<osd_name>(osd.name_x, osd.name_y,
+                                                       osd.font_size, venc_chn,
+                                                       osd.name.c_str(), osd.color);
+                name_slot->set_frame_size(frame_w, frame_h);
+                if(!name_slot->start())
+                {
+                    DEV_WRITE_LOG_ERROR("name osd start failed on %s", name);
+                    name_slot.reset();
+                }
+            }
+            return true;
         };
-        if(!start_time_osd(m_time_osd_main, main.osd, m_venc_main_ptr->venc_chn(), "main")
+        auto stop_osd_pair = [](std::shared_ptr<osd_date>& time_slot,
+                                std::shared_ptr<osd_name>& name_slot) {
+            if(time_slot)
+            {
+                time_slot->stop();
+                time_slot.reset();
+            }
+            if(name_slot)
+            {
+                name_slot->stop();
+                name_slot.reset();
+            }
+        };
+        if(!start_osd(m_time_osd_main, m_name_osd_main, main.osd,
+                      m_venc_main_ptr->venc_chn(), m_venc_main_ptr->venc_w(),
+                      m_venc_main_ptr->venc_h(), "main")
                 || (m_venc_sub_ptr
-                    && !start_time_osd(m_time_osd_sub, sub.osd,
-                                       m_venc_sub_ptr->venc_chn(), "sub")))
+                    && !start_osd(m_time_osd_sub, m_name_osd_sub, sub.osd,
+                                  m_venc_sub_ptr->venc_chn(), m_venc_sub_ptr->venc_w(),
+                                  m_venc_sub_ptr->venc_h(), "sub")))
         {
-            if(m_time_osd_main)
-            {
-                m_time_osd_main->stop();
-                m_time_osd_main.reset();
-            }
-            if(m_time_osd_sub)
-            {
-                m_time_osd_sub->stop();
-                m_time_osd_sub.reset();
-            }
+            stop_osd_pair(m_time_osd_main, m_name_osd_main);
+            stop_osd_pair(m_time_osd_sub, m_name_osd_sub);
             m_venc_main_ptr->stop();
             if(m_venc_sub_ptr)
             {
@@ -264,10 +292,20 @@ namespace hisilicon{namespace dev{
             m_time_osd_main->stop();
             m_time_osd_main.reset();
         }
+        if(m_name_osd_main)
+        {
+            m_name_osd_main->stop();
+            m_name_osd_main.reset();
+        }
         if(m_time_osd_sub)
         {
             m_time_osd_sub->stop();
             m_time_osd_sub.reset();
+        }
+        if(m_name_osd_sub)
+        {
+            m_name_osd_sub->stop();
+            m_name_osd_sub.reset();
         }
 
         if(m_venc_main_ptr)
@@ -385,38 +423,67 @@ namespace hisilicon{namespace dev{
             return false;
         }
         std::shared_ptr<venc> v;
-        std::shared_ptr<osd_date>* slot = nullptr;
+        std::shared_ptr<osd_date>* time_slot = nullptr;
+        std::shared_ptr<osd_name>* name_slot = nullptr;
         if(stream_id == MAIN_STREAM_ID)
         {
             v = m_venc_main_ptr;
-            slot = &m_time_osd_main;
+            time_slot = &m_time_osd_main;
+            name_slot = &m_name_osd_main;
         }
         else if(stream_id == SUB_STREAM_ID)
         {
             v = m_venc_sub_ptr;
-            slot = &m_time_osd_sub;
+            time_slot = &m_time_osd_sub;
+            name_slot = &m_name_osd_sub;
         }
-        if(!v || !slot)
+        if(!v || !time_slot || !name_slot)
         {
             return false;
         }
 
-        if(*slot)
+        if(*time_slot)
         {
-            (*slot)->stop();
-            slot->reset();
+            (*time_slot)->stop();
+            time_slot->reset();
+        }
+        if(*name_slot)
+        {
+            (*name_slot)->stop();
+            name_slot->reset();
         }
         if(!osd.enable)
         {
             return true;
         }
-        auto created = std::make_shared<osd_date>(osd.x, osd.y, osd.font_size, v->venc_chn());
-        if(!created->start())
+        if(osd.show_date || osd.show_time)
         {
-            DEV_WRITE_LOG_ERROR("time osd restart failed on stream=%d", stream_id);
-            return false;
+            auto created = std::make_shared<osd_date>(osd, v->venc_chn());
+            created->set_frame_size(v->venc_w(), v->venc_h());
+            if(!created->start())
+            {
+                DEV_WRITE_LOG_ERROR("time osd restart failed on stream=%d", stream_id);
+            }
+            else
+            {
+                *time_slot = created;
+            }
         }
-        *slot = created;
+        if(osd.show_name && !osd.name.empty())
+        {
+            auto created = std::make_shared<osd_name>(osd.name_x, osd.name_y,
+                                                      osd.font_size, v->venc_chn(),
+                                                      osd.name.c_str(), osd.color);
+            created->set_frame_size(v->venc_w(), v->venc_h());
+            if(!created->start())
+            {
+                DEV_WRITE_LOG_ERROR("name osd restart failed on stream=%d", stream_id);
+            }
+            else
+            {
+                *name_slot = created;
+            }
+        }
         return true;
     }
 

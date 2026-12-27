@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -29,6 +30,9 @@ public:
     void stop() override;
     /** 热更新规则（清空跟踪状态，后续检测按新规则判定）。 */
     void update_rules(std::vector<Rule> rules);
+    /** 报警回调（联动执行者，如声音报警）；在检测线程里同步调用，须轻量。 */
+    using AlarmCallback = std::function<void(const Rule&)>;
+    void set_alarm_callback(AlarmCallback cb);
 
 private:
     struct Track {
@@ -51,6 +55,7 @@ private:
     std::vector<Rule> rules_;
     std::string stream_;
     int track_timeout_ms_;
+    AlarmCallback alarm_cb_;
 
     ipc_mini::core::ProtocolContext context_{};
     uint64_t subscription_{0};

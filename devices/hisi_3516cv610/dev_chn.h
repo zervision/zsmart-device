@@ -20,14 +20,6 @@ namespace hisilicon{namespace dev{
 #define SUB_STREAM_ID 1
 #define AI_STREAM_ID 2
 
-    struct time_osd_options
-    {
-        bool enable{false};
-        int32_t x{32};
-        int32_t y{32};
-        int32_t font_size{32};
-    };
-
     struct venc_encode_options
     {
         bool enable{true};
@@ -95,6 +87,8 @@ namespace hisilicon{namespace dev{
             std::shared_ptr<venc> m_venc_sub_ptr;
             std::shared_ptr<osd_date> m_time_osd_main;
             std::shared_ptr<osd_date> m_time_osd_sub;
+            std::shared_ptr<osd_name> m_name_osd_main;
+            std::shared_ptr<osd_name> m_name_osd_sub;
             int32_t m_chn;
             std::string m_venc_mode;
             bool m_sub_stream_running{false};

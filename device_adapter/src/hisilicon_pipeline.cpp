@@ -2,6 +2,7 @@
 
 #include "ai_stream_publisher.h"
 #include "encoded_stream_channel.h"
+#include "time_osd.h"
 #include "dev_osd.h"
 #include "dev_snap.h"
 #include "dev_vi_isp.h"
@@ -32,23 +33,6 @@ media::Codec audio_codec_from_name(const std::string& name)
         return media::Codec::AAC;
     }
     return media::Codec::Unknown;
-}
-
-hisilicon::dev::time_osd_options to_time_osd(
-    const config::TimeOsdConfig& osd)
-{
-    hisilicon::dev::time_osd_options opt;
-    opt.enable = osd.enable;
-    opt.x = osd.x;
-    opt.y = osd.y;
-    opt.font_size = osd.font_size;
-    return opt;
-}
-
-bool osd_equal(const config::TimeOsdConfig& a, const config::TimeOsdConfig& b)
-{
-    return a.enable == b.enable && a.x == b.x && a.y == b.y &&
-        a.font_size == b.font_size;
 }
 
 } // namespace
@@ -831,10 +815,10 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
     /* ---- 3. 可在线生效：码率/帧率/OSD/音频 ---- */
     const bool main_bitrate = cs.main.bitrate_kbps != ns.main.bitrate_kbps;
     const bool main_fps = cs.main.fps != ns.main.fps;
-    const bool main_osd = !osd_equal(cs.main.osd, ns.main.osd);
+    const bool main_osd = !time_osd_equal(cs.main.osd, ns.main.osd);
     const bool sub_bitrate = cs.sub.bitrate_kbps != ns.sub.bitrate_kbps;
     const bool sub_fps = cs.sub.fps != ns.sub.fps;
-    const bool sub_osd = !osd_equal(cs.sub.osd, ns.sub.osd);
+    const bool sub_osd = !time_osd_equal(cs.sub.osd, ns.sub.osd);
     const bool audio_changed = cur.audio_enabled != next.audio_enabled ||
         cur.audio_codec != next.audio_codec ||
         cur.audio_microphone != next.audio_microphone;
@@ -862,28 +846,23 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
     }
 
     if (!restart_fields.empty()) {
-        /* 进程内重建编码管线：保持 MediaSource 与协议插件存活，仅短暂断流。 */
-        const HisiliconPipelineOptions old = options_;
-        stop();
-        options_ = next;
-        if (!source_ || !start(source_)) {
-            options_ = old;
-            if (source_) {
-                start(source_);
-            }
-            result.ok = false;
-            result.error = "stream pipeline restart failed";
-            for (const auto& f : restart_fields) {
-                result.need_restart.push_back(f);
-            }
-            return result;
+        /* 编码器结构参数（分辨率/编码模式/开关/AI 管线）变更：不在进程内
+         * 释放再重建 MPP 管线（HiSilicon 侧释放/重入不可靠，失败会留下
+         * VI/VPSS/VENC 无帧状态）。保持当前 options_ 不变，提示重启进程后
+         * 由配置重新初始化生效；同批的在线参数也一并提示重启。 */
+        for (const auto& f : restart_fields) {
+            result.need_restart.push_back(f);
         }
-        result.restarted.insert(result.restarted.end(),
-                                restart_fields.begin(), restart_fields.end());
-        record_live_names();
-        if (audio_changed) {
-            result.applied.push_back("audio");
-        }
+        if (main_bitrate) result.need_restart.push_back("streams.main.encoder.bitrate_kbps");
+        if (main_fps) result.need_restart.push_back("streams.main.encoder.fps");
+        if (main_osd) result.need_restart.push_back("streams.main.osd");
+        if (sub_bitrate) result.need_restart.push_back("streams.sub.encoder.bitrate_kbps");
+        if (sub_fps) result.need_restart.push_back("streams.sub.encoder.fps");
+        if (sub_osd) result.need_restart.push_back("streams.sub.osd");
+        if (cur.audio_enabled != next.audio_enabled) result.need_restart.push_back("audio.enable");
+        if (cur.audio_microphone != next.audio_microphone)
+            result.need_restart.push_back("audio.microphone");
+        if (cur.audio_codec != next.audio_codec) result.need_restart.push_back("audio.codec");
         return result;
     }
 
@@ -912,7 +891,7 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
     }
     if (main_osd) {
         if (encoded_channel_->set_time_osd(MAIN_STREAM_ID,
-                                           to_time_osd(ns.main.osd))) {
+                                           make_time_osd(ns.main.osd))) {
             result.applied.push_back("streams.main.osd");
         } else {
             result.ok = false;
@@ -933,7 +912,7 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
     }
     if (sub_osd) {
         if (encoded_channel_->set_time_osd(SUB_STREAM_ID,
-                                           to_time_osd(ns.sub.osd))) {
+                                           make_time_osd(ns.sub.osd))) {
             result.applied.push_back("streams.sub.osd");
         } else {
             result.ok = false;
@@ -942,42 +921,16 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
         }
     }
 
+    /* 音频开关 / 编码变更：WMIP/WebRTC 会话的音频编码在 SDP 协商时固定，热改会让
+     * 已建立的推流缺少/错配音轨，因此统一提示重启进程，由重启后重新初始化。 */
     if (audio_changed) {
-        const media::Codec ac = audio_codec_from_name(next.audio_codec);
-        bool ok = true;
-        if (next.audio_enabled && ac == media::Codec::Unknown) {
-            ok = false;
-        } else {
-            const int sample_rate = ac == media::Codec::AAC ? 44100 : 8000;
-            const int channels = ac == media::Codec::AAC ? 2 : 1;
-            /* venc::enable_audio 要求先停采集，改完再恢复（短暂断流）。 */
-            const bool capture_was_running =
-                hisilicon::dev::venc::capture_running();
-            if (capture_was_running) {
-                hisilicon::dev::chn::start_capture(false);
-            }
-            if (next.audio_enabled) {
-                ok = encoded_channel_->register_audio_tracks(
-                         ac, sample_rate, channels, 16) &&
-                    hisilicon::dev::chn::enable_audio(
-                        true, next.audio_microphone,
-                        next.audio_codec.c_str());
-            } else {
-                ok = hisilicon::dev::chn::enable_audio(false, false, nullptr);
-            }
-            if (capture_was_running) {
-                hisilicon::dev::chn::start_capture(true);
-            }
-        }
-        if (ok) {
-            result.applied.push_back("audio");
-        } else {
-            result.ok = false;
-            need_restart("audio");
-            next.audio_enabled = cur.audio_enabled;
-            next.audio_codec = cur.audio_codec;
-            next.audio_microphone = cur.audio_microphone;
-        }
+        if (cur.audio_enabled != next.audio_enabled) result.need_restart.push_back("audio.enable");
+        if (cur.audio_microphone != next.audio_microphone)
+            result.need_restart.push_back("audio.microphone");
+        if (cur.audio_codec != next.audio_codec) result.need_restart.push_back("audio.codec");
+        next.audio_enabled = cur.audio_enabled;
+        next.audio_microphone = cur.audio_microphone;
+        next.audio_codec = cur.audio_codec;
     }
 
     options_ = next;

@@ -8,11 +8,9 @@
 
 namespace zsmart::transport {
 
-MediaFusionBridge::MediaFusionBridge(std::string app, std::string stream,
-                                     LocalFeedSwitch feed_switch,
-                                     KeyframeRequest keyframe_request)
-    : app_(std::move(app)), stream_(std::move(stream)), feed_switch_(std::move(feed_switch)),
-      keyframe_request_(std::move(keyframe_request))
+MediaFusionBridge::MediaFusionBridge(std::string app, std::vector<StreamFeed> feeds)
+    : app_(std::move(app)), feeds_(std::move(feeds)),
+      default_stream_(feeds_.empty() ? "main" : feeds_.front().name)
 {
     /* 引擎侧 P2P 事件（zms poller 线程）经 p2p_sender_ 上行业务；发送 API 线程安全。 */
     MediaFusionEngine::P2PCallbacks cbs;
@@ -57,6 +55,48 @@ MediaFusionBridge::MediaFusionBridge(std::string app, std::string stream,
 }
 
 MediaFusionBridge::~MediaFusionBridge() { shutdown(); }
+
+const MediaFusionBridge::StreamFeed* MediaFusionBridge::find_feed(
+    const std::string& stream) const
+{
+    for (const auto& f : feeds_) {
+        if (f.name == stream) {
+            return &f;
+        }
+    }
+    return feeds_.empty() ? nullptr : &feeds_.front();
+}
+
+std::string MediaFusionBridge::local_stream(const std::string& stream) const
+{
+    const StreamFeed* f = find_feed(stream);
+    return f ? f->name : default_stream_;
+}
+
+bool MediaFusionBridge::wait_first_frames(const StreamFeed* feed, int timeout_ms)
+{
+    if (!feed || !feed->has_frames) {
+        return sleep_interruptible(150);
+    }
+    if (feed->keyframe_request) {
+        feed->keyframe_request();
+    }
+    for (int waited = 0; waited <= timeout_ms; waited += 100) {
+        if (stopping_.load()) {
+            return false;
+        }
+        if (feed->has_frames()) {
+            return true;
+        }
+        if (!sleep_interruptible(100)) {
+            return false;
+        }
+        if (waited % 500 == 400 && feed->keyframe_request) {
+            feed->keyframe_request();
+        }
+    }
+    return feed->has_frames();
+}
 
 void MediaFusionBridge::post(Task task)
 {
@@ -194,11 +234,14 @@ void MediaFusionBridge::worker_loop()
             break;
         }
     }
-    if (!active_stream_.empty()) {
-        do_stop(active_stream_);
+    for (const auto& active : std::vector<std::string>(active_streams_.begin(),
+                                                        active_streams_.end())) {
+        do_stop(active);
     }
-    for (const auto& peer : p2p_peers_) {
-        MediaFusionEngine::instance().p2p_close(app_, stream_, peer);
+    for (const auto& entry : p2p_peers_) {
+        for (const auto& peer : entry.second) {
+            MediaFusionEngine::instance().p2p_close(app_, entry.first, peer);
+        }
     }
     p2p_peers_.clear();
 }
@@ -210,34 +253,34 @@ void MediaFusionBridge::do_p2p_request(const Task& task)
     }
     zn_info("[zms-bridge] p2p_request stream=%s peer=%s", task.stream.c_str(),
             task.peer.c_str());
+    const StreamFeed* feed = find_feed(task.stream);
+    const std::string local = local_stream(task.stream);
     /* 确保本地喂流已激活；正常顺序下 stream.start 已先行一步。 */
-    if (active_stream_.empty()) {
-        if (feed_switch_) {
-            feed_switch_(true);
+    if (!active_streams_.count(local)) {
+        if (feed && feed->feed_switch) {
+            feed->feed_switch(true);
         }
-        if (keyframe_request_) {
-            keyframe_request_();
-        }
-        if (!sleep_interruptible(150)) {
+        if (!wait_first_frames(feed, 2000)) {
             return;
         }
     }
-    if (keyframe_request_) {
-        keyframe_request_();
+    if (feed && feed->keyframe_request) {
+        feed->keyframe_request();
     }
-    if (!MediaFusionEngine::instance().p2p_open(app_, stream_, task.peer)) {
-        zn_warn("[zms-bridge] p2p_open failed peer=%s", task.peer.c_str());
+    if (!MediaFusionEngine::instance().p2p_open(app_, local, task.peer)) {
+        zn_warn("[zms-bridge] p2p_open failed stream=%s peer=%s", local.c_str(),
+                task.peer.c_str());
         P2PSender s;
         {
             std::lock_guard<std::mutex> lk(sender_mtx_);
             s = p2p_sender_;
         }
         if (s.closed) {
-            s.closed(stream_, task.peer, "p2p open failed");
+            s.closed(local, task.peer, "p2p open failed");
         }
         return;
     }
-    p2p_peers_.insert(task.peer);
+    p2p_peers_[local].insert(task.peer);
 }
 
 void MediaFusionBridge::do_p2p_answer(const Task& task)
@@ -245,14 +288,18 @@ void MediaFusionBridge::do_p2p_answer(const Task& task)
     if (stopping_.load()) {
         return;
     }
-    if (!MediaFusionEngine::instance().p2p_answer(app_, stream_, task.peer, task.data)) {
-        zn_warn("[zms-bridge] p2p_answer failed peer=%s", task.peer.c_str());
+    const std::string local = local_stream(task.stream);
+    if (!MediaFusionEngine::instance().p2p_answer(app_, local, task.peer, task.data)) {
+        zn_warn("[zms-bridge] p2p_answer failed stream=%s peer=%s", local.c_str(),
+                task.peer.c_str());
         return;
     }
-    zn_info("[zms-bridge] p2p_answer ok peer=%s sdp=%zu", task.peer.c_str(), task.data.size());
+    zn_info("[zms-bridge] p2p_answer ok stream=%s peer=%s sdp=%zu", local.c_str(),
+            task.peer.c_str(), task.data.size());
     /* ICE/DTLS 建链后请求一个 IDR，让 P2P 首屏不用等下一个 GOP。 */
-    if (keyframe_request_ && sleep_interruptible(600)) {
-        keyframe_request_();
+    const StreamFeed* feed = find_feed(task.stream);
+    if (feed && feed->keyframe_request && sleep_interruptible(600)) {
+        feed->keyframe_request();
     }
 }
 
@@ -261,16 +308,21 @@ void MediaFusionBridge::do_p2p_candidate(const Task& task)
     if (stopping_.load()) {
         return;
     }
-    if (!MediaFusionEngine::instance().p2p_add_candidate(app_, stream_, task.peer, task.data)) {
+    if (!MediaFusionEngine::instance().p2p_add_candidate(app_, local_stream(task.stream),
+                                                         task.peer, task.data)) {
         zn_debug("[zms-bridge] p2p_candidate ignored peer=%s", task.peer.c_str());
     }
 }
 
 void MediaFusionBridge::do_p2p_stop(const Task& task)
 {
-    zn_info("[zms-bridge] p2p_stop peer=%s", task.peer.c_str());
-    MediaFusionEngine::instance().p2p_close(app_, stream_, task.peer);
-    p2p_peers_.erase(task.peer);
+    const std::string local = local_stream(task.stream);
+    zn_info("[zms-bridge] p2p_stop stream=%s peer=%s", local.c_str(), task.peer.c_str());
+    MediaFusionEngine::instance().p2p_close(app_, local, task.peer);
+    auto it = p2p_peers_.find(local);
+    if (it != p2p_peers_.end()) {
+        it->second.erase(task.peer);
+    }
 }
 
 void MediaFusionBridge::do_start(const Task& task)
@@ -278,26 +330,28 @@ void MediaFusionBridge::do_start(const Task& task)
     if (stopping_.load()) {
         return;
     }
-    if (!active_stream_.empty()) {
+    const StreamFeed* feed = find_feed(task.stream);
+    const std::string local = local_stream(task.stream);
+    if (active_streams_.count(local)) {
         /* 只要收到 stream.start 就重新建立：云端重启/网络中断会把 WHIP 会话冲掉，
-         * 而板端仍记着 active_stream_。这里若按「相同就跳过」会认为还活着而不重推，
+         * 而板端仍记着在推。这里若按「相同就跳过」会认为还活着而不重推，
          * 云端就一直没有源（WHEP 404）。所以先停旧喂流/旧 WHIP，再干净重启。 */
-        do_stop(active_stream_);
+        do_stop(local);
         if (stopping_.load()) {
             return;
         }
     }
 
     zn_info("[zms-bridge] push_start stream=%s -> %s/%s whip=%s ai=%d", task.stream.c_str(),
-            app_.c_str(), stream_.c_str(), task.whip_url.c_str(), task.ai_detect ? 1 : 0);
+            app_.c_str(), local.c_str(), task.whip_url.c_str(), task.ai_detect ? 1 : 0);
 
     /* 1. 激活喂流：MediaSource → 引擎入站。 */
-    if (feed_switch_) {
-        feed_switch_(true);
+    if (feed && feed->feed_switch) {
+        feed->feed_switch(true);
     }
-    /* 2. 稍等激活时请求的 IDR 进入 gop_queue（编码器 ~30-70ms 出帧；WHIP 建链本身
-     * 要 ~400ms，等 150ms 足够且不拖慢首屏）。 */
-    if (!sleep_interruptible(150)) {
+    /* 2. 等本次激活后的首帧/IDR 进入引擎入站（按需流要先拉起编码通道，可能超
+     * 150ms；源未创建就起 WHIP 会失败且云端一直等下不了发）。 */
+    if (!wait_first_frames(feed, 2500)) {
         do_stop(task.stream);
         return;
     }
@@ -305,7 +359,7 @@ void MediaFusionBridge::do_start(const Task& task)
     /* 3. 直接调引擎 WHIP 客户端推到云端。 */
     bool launched = false;
     for (int attempt = 1; attempt <= 8 && !stopping_.load(); ++attempt) {
-        if (MediaFusionEngine::instance().whip_start(task.whip_url, app_, stream_, task.token)) {
+        if (MediaFusionEngine::instance().whip_start(task.whip_url, app_, local, task.token)) {
             launched = true;
             break;
         }
@@ -321,37 +375,40 @@ void MediaFusionBridge::do_start(const Task& task)
         do_stop(task.stream);
         return;
     }
-    active_stream_ = task.stream;
-    active_whip_url_ = task.whip_url;
+    active_streams_.insert(local);
     pushing_.store(true);
     /* 4. WHIP 建链（HTTP answer + ICE + DTLS，约几百 ms）完成后立刻请求一个 IDR：
      * 激活时那个 IDR 通常早于会话的 mux 就绪，云端会一直等下一个关键帧才提交发布
      * ——这就是之前首屏要等 ~10s、出现蓝条的直接原因。 */
-    if (keyframe_request_ && sleep_interruptible(600)) {
-        keyframe_request_();
+    if (feed && feed->keyframe_request && sleep_interruptible(600)) {
+        feed->keyframe_request();
     }
 }
 
 void MediaFusionBridge::do_stop(const std::string& stream)
 {
+    const std::string local = local_stream(stream);
     zn_info("[zms-bridge] push_stop stream=%s (%s/%s)", stream.c_str(), app_.c_str(),
-            stream_.c_str());
+            local.c_str());
 
     /* 1. 停 WHIP 客户端。 */
-    MediaFusionEngine::instance().whip_stop(app_, stream_);
+    MediaFusionEngine::instance().whip_stop(app_, local);
     /* 2. 关闭该路所有 P2P 会话。 */
-    for (const auto& peer : p2p_peers_) {
-        MediaFusionEngine::instance().p2p_close(app_, stream_, peer);
+    auto it = p2p_peers_.find(local);
+    if (it != p2p_peers_.end()) {
+        for (const auto& peer : it->second) {
+            MediaFusionEngine::instance().p2p_close(app_, local, peer);
+        }
+        p2p_peers_.erase(it);
     }
-    p2p_peers_.clear();
     /* 3. 停喂流。 */
-    if (feed_switch_) {
-        feed_switch_(false);
+    const StreamFeed* feed = find_feed(stream);
+    if (feed && feed->feed_switch) {
+        feed->feed_switch(false);
     }
 
-    active_stream_.clear();
-    active_whip_url_.clear();
-    pushing_.store(false);
+    active_streams_.erase(local);
+    pushing_.store(!active_streams_.empty());
 }
 
 } // namespace zsmart::transport

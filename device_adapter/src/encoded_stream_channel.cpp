@@ -1,4 +1,5 @@
 #include "encoded_stream_channel.h"
+#include "time_osd.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -103,14 +104,6 @@ bool EncodedStreamChannel::start_encoders(
     const config::EncodedStreamConfig& main,
     const config::EncodedStreamConfig& sub)
 {
-    auto to_osd = [](const config::TimeOsdConfig& osd) {
-        hisilicon::dev::time_osd_options opt;
-        opt.enable = osd.enable;
-        opt.x = osd.x;
-        opt.y = osd.y;
-        opt.font_size = osd.font_size;
-        return opt;
-    };
     hisilicon::dev::venc_encode_options main_opt;
     main_opt.enable = main.enable;
     main_opt.width = main.width;
@@ -118,7 +111,7 @@ bool EncodedStreamChannel::start_encoders(
     main_opt.frame_rate = main.fps;
     main_opt.bitrate_kbps = main.bitrate_kbps;
     main_opt.svc_enable = main.svc ? 1 : 0;
-    main_opt.osd = to_osd(main.osd);
+    main_opt.osd = make_time_osd(main.osd);
     hisilicon::dev::venc_encode_options sub_opt;
     sub_opt.enable = sub.enable;
     sub_opt.width = sub.width;
@@ -126,7 +119,7 @@ bool EncodedStreamChannel::start_encoders(
     sub_opt.frame_rate = sub.fps;
     sub_opt.bitrate_kbps = sub.bitrate_kbps;
     sub_opt.svc_enable = 0;
-    sub_opt.osd = to_osd(sub.osd);
+    sub_opt.osd = make_time_osd(sub.osd);
     return start(main_opt, sub_opt);
 }
 

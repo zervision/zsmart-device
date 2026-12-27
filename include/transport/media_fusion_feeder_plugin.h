@@ -42,6 +42,8 @@ public:
     void set_keep_active(bool on) { keep_active_.store(on); }
     bool keep_active() const noexcept { return keep_active_.load(); }
     bool is_active() const noexcept { return active_.load(); }
+    /** 激活后是否已有编码帧（主/子码流按需启动时等首帧，避免 WHIP 早于源创建）。 */
+    bool has_video_frames() const noexcept { return video_frames_.load() > 0; }
     /** 向编码器请求一个 IDR（WHIP 建立后/PLI 时用，保证首屏与丢包恢复）。 */
     bool request_keyframe();
 

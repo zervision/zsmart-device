@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace zsmart::web {
 
@@ -19,6 +20,10 @@ namespace zsmart::web {
  *                           applied / restarted / need_restart 分类结果
  *   GET  /api/capabilities  设备能力位（驱动前端 cap 门控）
  *   GET  /api/status        运行状态（uptime 等）
+ *   GET  /api/telemetry     运行期遥测（曝光/QP/实测帧率，只读）
+ *   GET  /api/snapshot      抓拍一帧 JPEG（?stream=main|sub）
+ *   GET  /api/time          当前系统时间；POST 手动校时（{"epoch_ms":..}）
+ *   POST /api/reboot        重启设备（返回响应后执行）
  *   GET  /api/session       当前登录态（免鉴权）
  *   POST /api/login         校验 web.user/web.password，签发会话 Cookie
  *   POST /api/logout        注销会话
@@ -42,6 +47,20 @@ public:
               std::string pass = std::string(),
               ApplyHandler apply_handler = ApplyHandler());
 
+    /** 按需注入的设备能力钩子（main 里接真实管线；空 = 该能力不可用）。 */
+    /** 抓拍 JPEG：stream_id 0=main 1=sub；成功返回 true 并填充 out。 */
+    using SnapshotHandler = std::function<bool(int stream_id, std::vector<uint8_t>& out)>;
+    void set_snapshot_handler(SnapshotHandler handler) { snapshot_handler_ = std::move(handler); }
+    /** 遥测 JSON 字符串（与 /api/status 同风格，直接作为响应体）。 */
+    using TelemetryHandler = std::function<std::string()>;
+    void set_telemetry_handler(TelemetryHandler handler) { telemetry_handler_ = std::move(handler); }
+    /** 手动校时：成功返回 true。 */
+    using TimeSetHandler = std::function<bool(int64_t epoch_ms, std::string* error)>;
+    void set_time_set_handler(TimeSetHandler handler) { time_set_handler_ = std::move(handler); }
+    /** 重启设备：负责在响应发出后异步执行。 */
+    using RebootHandler = std::function<void()>;
+    void set_reboot_handler(RebootHandler handler) { reboot_handler_ = std::move(handler); }
+
     bool handle(const HttpRequest& req, HttpResponse& resp);
 
 private:
@@ -62,6 +81,10 @@ private:
     bool write_config(const std::string& json, std::string& err) const;
     std::string capabilities_json() const;
     std::string status_json() const;
+    bool handle_snapshot(const HttpRequest& req, HttpResponse& resp);
+    bool handle_telemetry(const HttpRequest& req, HttpResponse& resp);
+    bool handle_time(const HttpRequest& req, HttpResponse& resp);
+    bool handle_reboot(const HttpRequest& req, HttpResponse& resp);
 
     std::string config_path_;       /* runtime_overrides.json 写回路径 */
     std::string config_dir_;        /* 配置目录：保存时计算最小 diff 用 */
@@ -69,6 +92,10 @@ private:
     std::string user_;
     std::string pass_;
     ApplyHandler apply_handler_;
+    SnapshotHandler snapshot_handler_;
+    TelemetryHandler telemetry_handler_;
+    TimeSetHandler time_set_handler_;
+    RebootHandler reboot_handler_;
     int64_t start_ms_{0};
     mutable std::mutex sessions_mu_;
     mutable std::unordered_map<std::string, Session> sessions_;

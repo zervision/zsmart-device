@@ -83,13 +83,19 @@ void AlarmRulePlugin::update_rules(std::vector<Rule> rules)
     }
 }
 
+void AlarmRulePlugin::set_alarm_callback(AlarmCallback cb)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    alarm_cb_ = std::move(cb);
+}
+
 void AlarmRulePlugin::on_detection(
     const ipc_mini::media::DetectionResult& result)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (rules_.empty()) {
         return;
     }
-    std::lock_guard<std::mutex> lock(mutex_);
     const int64_t now = now_ms();
     prune(now);
 
@@ -178,7 +184,10 @@ void AlarmRulePlugin::fire(const Rule& rule, const Track& t, int64_t now)
     zn_warn("[alarm] stream=%s rule='%s' type=%s track=%llu ts=%lld",
             stream_.c_str(), rule.name.c_str(), rule_type_name(rule.type),
             (unsigned long long)t.id, (long long)now);
-    /* TODO: 接录像 / 上报 zmedia-fusion / 抓图 */
+    /* 联动（如声音报警）：回调由应用层注入，保持本模块与设备无关。 */
+    if (alarm_cb_) {
+        alarm_cb_(rule);
+    }
 }
 
 void AlarmRulePlugin::prune(int64_t now)
