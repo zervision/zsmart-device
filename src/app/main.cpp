@@ -36,7 +36,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
-#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -60,13 +59,13 @@ namespace {
 
 std::atomic<bool> g_shutdown_requested{false};
 std::atomic<bool> g_stop_complete{false};
-std::mutex g_shutdown_mutex;
-std::condition_variable g_shutdown_cv;
 
 void request_shutdown(int)
 {
+    /* 信号处理函数只做 async-signal-safe 操作：只置原子标志。
+     * 不要在这里 notify condition_variable——信号若打到正在 cv.wait 的
+     * 主线程，通知会在主线程重新进入等待前丢失，进程永远停不下来。 */
     g_shutdown_requested.store(true);
-    g_shutdown_cv.notify_all();
 }
 
 void on_fatal_signal(int sig, siginfo_t* /*info*/, void* context)
@@ -710,13 +709,18 @@ int main(int argc, char** argv)
     /* 运行期遥测采样（每 5s）：曝光/增益/QP/每帧字节/实测帧率。
      * 调画质（运动模糊/码率）与跨机型对比时看这行，级别 debug。 */
     std::thread metrics_thread([dev = app.device()] {
-        std::unique_lock<std::mutex> lock(g_shutdown_mutex);
+        auto next_sample = std::chrono::steady_clock::now() +
+            std::chrono::seconds(5);
         while (!g_shutdown_requested.load()) {
-            if (g_shutdown_cv.wait_for(lock, std::chrono::seconds(5),
-                                       [] { return g_shutdown_requested.load(); })) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (g_shutdown_requested.load()) {
                 break;
             }
-            lock.unlock();
+            if (std::chrono::steady_clock::now() < next_sample) {
+                continue;
+            }
+            next_sample = std::chrono::steady_clock::now() +
+                std::chrono::seconds(5);
             if (dev) {
                 const auto m = dev->metrics();
                 std::string streams;
@@ -733,12 +737,12 @@ int main(int argc, char** argv)
                          static_cast<long long>(m.exp_time_us), m.gain_x1024,
                          m.iso, m.exposure_is_max ? 1 : 0, streams.c_str());
             }
-            lock.lock();
         }
     });
-    {
-        std::unique_lock<std::mutex> lock(g_shutdown_mutex);
-        g_shutdown_cv.wait(lock, [] { return g_shutdown_requested.load(); });
+    /* 轮询等待停止标志（100ms）：信号处理器只置标志，不依赖 cv 通知，
+     * 避免信号打断 cv.wait 时丢失唤醒。 */
+    while (!g_shutdown_requested.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     if (metrics_thread.joinable()) {
         metrics_thread.join();
@@ -746,12 +750,12 @@ int main(int argc, char** argv)
 
     std::printf("[zsmart] stopping...\n");
     std::fflush(stdout);
-    app.stop_media();
 
-    /* 传输层若可能阻塞，加看门狗强制退出；正常收尾完成则看门狗自行退出，
-     * 不能抢在引擎/线程收尾前 _exit，否则下一轮启动可能残留硬件与端口状态。 */
+    /* 整个收尾流程共用看门狗（6 秒）：任何一步（协议/设备/引擎/Web）卡死都
+     * 强制退出，保证 zsdctl.sh 的 TERM 等待窗口内结束。收尾完成则看门狗
+     * 自行退出，不抢在引擎/线程收尾前 _exit。 */
     std::thread([] {
-        for (int i = 0; i < 80; ++i) {
+        for (int i = 0; i < 60; ++i) {
             if (g_stop_complete.load()) {
                 return;
             }
@@ -763,10 +767,17 @@ int main(int argc, char** argv)
         }
     }).detach();
 
+    app.stop_media();
+    std::printf("[zsmart] stop: media stopped\n");
+    std::fflush(stdout);
     app.stop_network();
+    std::printf("[zsmart] stop: network stopped\n");
+    std::fflush(stdout);
     /* 显式关闭进程内媒体引擎（zms/WebRTC 线程与端口），不要留到静态析构阶段
      * 被看门狗打断。 */
     transport::MediaFusionEngine::instance().shutdown();
+    std::printf("[zsmart] stop: engine shut down\n");
+    std::fflush(stdout);
     if (web_admin.server) {
         web_admin.server->stop();
     }

@@ -12,7 +12,7 @@
 #
 # 用法：
 #   ./zsdctl.sh start     后台启动（已在运行则提示）
-#   ./zsdctl.sh stop      停止（先 TERM，10 秒未退出再 KILL）
+#   ./zsdctl.sh stop      停止（先 TERM，12 秒未退出再 KILL；supervisor 等子进程最多 8 秒）
 #   ./zsdctl.sh restart   重启
 #   ./zsdctl.sh status    查看运行状态（PID / 运行时长 / 内存 / 日志大小）
 #   ./zsdctl.sh logs      跟踪日志（Ctrl+C 退出，不影响进程）
@@ -92,13 +92,13 @@ stop_child() {
     kill -0 "$cpid" 2>/dev/null || { rm -f "$CHILD_PID_FILE"; return 0; }
     kill -TERM "$cpid" 2>/dev/null
     i=0
-    while [ "$i" -lt 10 ]; do
+    while [ "$i" -lt 8 ]; do
         kill -0 "$cpid" 2>/dev/null || break
         sleep 1
         i=$((i + 1))
     done
     if kill -0 "$cpid" 2>/dev/null; then
-        zsd_note "子进程 $cpid 10 秒未退出，强制结束 (KILL)"
+        zsd_note "子进程 $cpid 8 秒未退出，强制结束 (KILL)"
         kill -KILL "$cpid" 2>/dev/null
         sleep 1
     fi
@@ -200,14 +200,16 @@ cmd_stop() {
     fi
     pid="$(cat "$PID_FILE")"
     kill -TERM "$pid" 2>/dev/null
+    # supervisor 收到 TERM 后会先停子进程（最多再等 8 秒并 KILL），
+    # 这里必须比它等得更久，否则会抢先把 supervisor 杀掉。
     i=0
-    while [ "$i" -lt 10 ]; do
+    while [ "$i" -lt 12 ]; do
         kill -0 "$pid" 2>/dev/null || break
         sleep 1
         i=$((i + 1))
     done
     if kill -0 "$pid" 2>/dev/null; then
-        echo "10 秒未退出，强制结束 (KILL)"
+        echo "12 秒未退出，强制结束 (KILL)"
         kill -KILL "$pid" 2>/dev/null
         sleep 1
     fi
