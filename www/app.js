@@ -1312,13 +1312,16 @@ function makeOsdSidePreview(tab) {
   stage.appendChild(img);
   const timeBox = el('div', 'osd-box', '');
   const nameBox = el('div', 'osd-box', '');
-  timeBox.title = '拖动调整时间位置';
-  nameBox.title = '拖动调整通道名称位置';
+  timeBox.title = '点击选中后拖动调整时间位置';
+  nameBox.title = '点击选中后拖动调整通道名称位置';
   stage.appendChild(timeBox);
   stage.appendChild(nameBox);
   const coords = el('div', 'osd-coords');
   card.appendChild(stage);
   card.appendChild(coords);
+
+  /* 当前选中的框：'time' | 'name' | null；只有选中项才显示坐标 */
+  let selected = null;
 
   loadImg();
 
@@ -1345,6 +1348,12 @@ function makeOsdSidePreview(tab) {
     const nameText = composeOsdNameText(cfg, stream);
     const showTime = !!o.enable && !!timeText;
     const showName = !!o.enable && !!nameText;
+
+    /* 被隐藏的框不能保持选中 */
+    if (selected === 'time' && !showTime) selected = null;
+    if (selected === 'name' && !showName) selected = null;
+    timeBox.classList.toggle('is-selected', selected === 'time');
+    nameBox.classList.toggle('is-selected', selected === 'name');
 
     /* 时间：左上角（x/y 像素，可由用户拖动） */
     timeBox.hidden = !showTime;
@@ -1377,10 +1386,11 @@ function makeOsdSidePreview(tab) {
       }
     }
 
-    /* 坐标行只展示当前已勾选的叠加项；都没勾选时整行隐藏 */
+    /* 坐标行只展示当前选中的框，未选中任何框时整行隐藏 */
     const parts = [];
-    if (showTime) parts.push(`时间 X ${Math.round(Number(o.x) || 0)} · Y ${Math.round(Number(o.y) || 0)}`);
-    if (showName) {
+    if (selected === 'time') {
+      parts.push(`时间 X ${Math.round(Number(o.x) || 0)} · Y ${Math.round(Number(o.y) || 0)}`);
+    } else if (selected === 'name') {
       const nx = Number(o.name_x);
       const ny = Number(o.name_y);
       parts.push((!Number.isFinite(nx) || nx < 0 || !Number.isFinite(ny) || ny < 0)
@@ -1396,19 +1406,28 @@ function makeOsdSidePreview(tab) {
     setDisabled() {}, showError() {}, update: render,
   });
 
-  /* 拖拽：时间与名称各自独立定位 */
+  /* 拖拽：时间与名称各自独立定位；按下即选中该框，点击空白处取消选中 */
   let drag = null;
-  const bindDrag = (box, xKey, yKey) => {
+  const bindDrag = (box, key, xKey, yKey) => {
     box.addEventListener('pointerdown', (ev) => {
       if (box.hidden) return;
       ev.preventDefault();
+      selected = key;
+      render();
       const br = box.getBoundingClientRect();
       drag = { box, xKey, yKey, offX: ev.clientX - br.left, offY: ev.clientY - br.top };
       box.setPointerCapture?.(ev.pointerId);
     });
   };
-  bindDrag(timeBox, 'x', 'y');
-  bindDrag(nameBox, 'name_x', 'name_y');
+  bindDrag(timeBox, 'time', 'x', 'y');
+  bindDrag(nameBox, 'name', 'name_x', 'name_y');
+  stage.addEventListener('pointerdown', (ev) => {
+    if (ev.target === timeBox || ev.target === nameBox) return;
+    if (selected) {
+      selected = null;
+      render();
+    }
+  });
 
   const onMove = (ev) => {
     if (!drag) return;
