@@ -151,14 +151,8 @@ namespace hisilicon{namespace dev{
             return false;
         }
 
-        time_t cur_tm = time(NULL);
-        struct tm cur;
-        localtime_r(&cur_tm,&cur);
-        char data_str[255];
-        sprintf(data_str,"%s %04d-%02d-%02d %02d:%02d:%02d",g_week_stsr[cur.tm_wday],cur.tm_year + 1900,cur.tm_mon + 1,cur.tm_mday,cur.tm_hour,cur.tm_min,cur.tm_sec);
-
-        std::shared_ptr<osd_name> osd1 = std::make_shared<osd_name>(10,10,64,m_venc_chn,data_str);
-        osd1->start();
+        /* 抓图保持干净画面：时间/通道名称由管理页的 OSD 预览层自行绘制，
+         * 不再把时间戳烧进 JPEG。 */
         std::shared_ptr<osd_name> osd2;
         if(str_info)
         {
