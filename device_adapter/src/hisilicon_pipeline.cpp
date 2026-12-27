@@ -35,6 +35,35 @@ media::Codec audio_codec_from_name(const std::string& name)
     return media::Codec::Unknown;
 }
 
+bool image_equal(const config::ImageConfig& a, const config::ImageConfig& b)
+{
+    return a.brightness == b.brightness && a.contrast == b.contrast &&
+        a.saturation == b.saturation && a.sharpness == b.sharpness &&
+        a.exposure_mode == b.exposure_mode &&
+        a.anti_flicker == b.anti_flicker &&
+        a.exposure_ms == b.exposure_ms && a.gain_db == b.gain_db;
+}
+
+/** 把图像参数下发到当前运行的 ISP（VI/ISP 未就绪时返回 false）。 */
+bool apply_image_options(const std::shared_ptr<hisilicon::dev::vi>& vi,
+                         const config::ImageConfig& img, int fps)
+{
+    auto isp = std::dynamic_pointer_cast<hisilicon::dev::vi_isp>(vi);
+    if (!isp) {
+        return false;
+    }
+    bool ok = true;
+    if (!isp->apply_image_adjust(img.brightness, img.contrast,
+                                 img.saturation, img.sharpness)) {
+        ok = false;
+    }
+    if (!isp->apply_exposure_policy(img.exposure_mode, img.anti_flicker,
+                                    img.exposure_ms, img.gain_db, fps)) {
+        ok = false;
+    }
+    return ok;
+}
+
 } // namespace
 
 HisiliconPipelineOptions hisilicon_options_from_runtime_config(
@@ -51,6 +80,7 @@ HisiliconPipelineOptions hisilicon_options_from_runtime_config(
     device.audio_enabled = config.audio.enable;
     device.audio_microphone = config.audio.microphone;
     device.audio_codec = config.audio.codec;
+    device.image = config.image;
     return device;
 }
 
@@ -204,6 +234,12 @@ bool HisiliconPipeline::start(const std::shared_ptr<media::MediaSource>& source)
         fail_cleanup();
         return false;
     }
+    /* 图像参数在 chn::start（含 IQ 加载与曝光上限）之后下发，失败不阻断出流。 */
+    if (!apply_image_options(encoded_channel_->video_input(), options_.image,
+                             streams.main.fps)) {
+        zn_warn("[hisi] apply image params failed, keep IQ defaults");
+    }
+
     if (streams.sub.enable &&
         streams.sub.start == config::StreamStart::Boot &&
         !encoded_channel_->set_sub_stream_enabled(true)) {
@@ -822,6 +858,20 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
     const bool audio_changed = cur.audio_enabled != next.audio_enabled ||
         cur.audio_codec != next.audio_codec ||
         cur.audio_microphone != next.audio_microphone;
+    const bool image_changed = !image_equal(cur.image, next.image);
+    auto push_image_names = [&](std::vector<std::string>& out) {
+        if (cur.image.brightness != next.image.brightness) out.push_back("image.brightness");
+        if (cur.image.contrast != next.image.contrast) out.push_back("image.contrast");
+        if (cur.image.saturation != next.image.saturation) out.push_back("image.saturation");
+        if (cur.image.sharpness != next.image.sharpness) out.push_back("image.sharpness");
+        if (cur.image.exposure_mode != next.image.exposure_mode)
+            out.push_back("image.exposure_mode");
+        if (cur.image.anti_flicker != next.image.anti_flicker)
+            out.push_back("image.anti_flicker");
+        if (cur.image.exposure_ms != next.image.exposure_ms)
+            out.push_back("image.exposure_ms");
+        if (cur.image.gain_db != next.image.gain_db) out.push_back("image.gain_db");
+    };
 
     auto record_live_names = [&result, &main_bitrate, &main_fps, &main_osd,
                               &sub_bitrate, &sub_fps, &sub_osd]() {
@@ -841,6 +891,9 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
         record_live_names();
         if (audio_changed) {
             result.applied.push_back("audio");
+        }
+        if (image_changed) {
+            push_image_names(result.applied);
         }
         return result;
     }
@@ -863,6 +916,7 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
         if (cur.audio_microphone != next.audio_microphone)
             result.need_restart.push_back("audio.microphone");
         if (cur.audio_codec != next.audio_codec) result.need_restart.push_back("audio.codec");
+        if (image_changed) push_image_names(result.need_restart);
         return result;
     }
 
@@ -931,6 +985,18 @@ core::DeviceApplyResult HisiliconPipeline::apply_config(
         next.audio_enabled = cur.audio_enabled;
         next.audio_microphone = cur.audio_microphone;
         next.audio_codec = cur.audio_codec;
+    }
+
+    if (image_changed) {
+        if (encoded_channel_ &&
+            apply_image_options(encoded_channel_->video_input(), next.image,
+                                ns.main.fps)) {
+            push_image_names(result.applied);
+        } else {
+            result.ok = false;
+            need_restart("image");
+            next.image = cur.image;
+        }
     }
 
     options_ = next;

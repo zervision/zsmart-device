@@ -197,6 +197,18 @@ bool normalize_config(Json::Value& root, std::vector<std::string>& warnings,
         }
     }
 
+    /* 图像参数：缺省写入默认值，让页面始终能拿到完整字段。 */
+    if (Json::Value* img = find_or_create_object(root, "image")) {
+        if (!img->isMember("brightness")) (*img)["brightness"] = 50;
+        if (!img->isMember("contrast")) (*img)["contrast"] = 50;
+        if (!img->isMember("saturation")) (*img)["saturation"] = 50;
+        if (!img->isMember("sharpness")) (*img)["sharpness"] = 50;
+        if (!img->isMember("exposure_mode")) (*img)["exposure_mode"] = "auto";
+        if (!img->isMember("anti_flicker")) (*img)["anti_flicker"] = "50hz";
+        if (!img->isMember("exposure_ms")) (*img)["exposure_ms"] = 20;
+        if (!img->isMember("gain_db")) (*img)["gain_db"] = 0;
+    }
+
     /* 视频编码 */
     bool main_mode_present = false;
     std::string main_mode;
@@ -369,7 +381,7 @@ const std::set<std::string>& allowed_top_keys()
         "profile", "device_id", "video_codec", "audio_codec",
         "sensor", "audio", "streams", "record", "webrtc",
         "signaling", "push", "web", "onvif", "gb28181", "events",
-        "device", "time", "alarm",
+        "device", "time", "alarm", "image",
     };
     return keys;
 }
@@ -401,6 +413,10 @@ const std::set<std::string>* allowed_children(const std::string& path)
         "timezone", "ntp_enable", "ntp_server", "sync_interval_sec",
     };
     static const std::set<std::string> alarm = {"sound_enable"};
+    static const std::set<std::string> image = {
+        "brightness", "contrast", "saturation", "sharpness",
+        "exposure_mode", "anti_flicker", "exposure_ms", "gain_db",
+    };
     static const std::set<std::string> ai = {
         "enable", "start", "engine", "model", "acl",
         "width", "height", "fps", "idle_stop_sec",
@@ -459,6 +475,7 @@ const std::set<std::string>* allowed_children(const std::string& path)
     if (path == "device") return &device_info;
     if (path == "time") return &time;
     if (path == "alarm") return &alarm;
+    if (path == "image") return &image;
     if (path == "audio") return &audio;
     if (path == "streams") return &streams;
     if (path == "streams.main" || path == "streams.sub") return &encoded_stream;

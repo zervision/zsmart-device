@@ -1,5 +1,7 @@
 #include "dev_vi_isp.h"
 #include "dev_scene_iq.h"
+#include <algorithm>
+#include <cmath>
 #include "dev_log.h"
 
 #define MIPI_DEV_NAME "/dev/ot_mipi_rx"
@@ -658,12 +660,190 @@ namespace hisilicon{namespace dev{
         {
             attr.auto_attr.exp_time_range.min = 0;
         }
+        /* 场景 IQ 初始化失败时 ae_run_interval 可能还是 0，回写会被 ISP 拒绝
+         * （0xa01c8007 AE run interval must larger than 0），补成合法默认值。 */
+        if(attr.ae_run_interval == 0)
+        {
+            attr.ae_run_interval = 1;
+        }
         ret = ss_mpi_isp_set_exposure_attr(vi_pipe,&attr);
         if(ret != TD_SUCCESS)
         {
             DEV_WRITE_LOG_ERROR("ss_mpi_isp_set_exposure_attr failed with %#x",ret);
             return false;
         }
+        return true;
+    }
+
+    bool vi_isp::apply_image_adjust(int brightness, int contrast,
+                                    int saturation, int sharpness)
+    {
+        ot_vi_pipe vi_pipe = m_pipes[0];
+        bool ok = true;
+
+        auto clamp_pct = [](int v) {
+            if(v < 0) return 0;
+            if(v > 100) return 100;
+            return v;
+        };
+        brightness = clamp_pct(brightness);
+        contrast = clamp_pct(contrast);
+        saturation = clamp_pct(saturation);
+        sharpness = clamp_pct(sharpness);
+
+        /* 亮度/对比度/饱和度：CSC。50 为中性；首次调整前记下 IQ 默认值，
+         * 三项都回到 50 时恢复默认，避免改过再改回 50 画面仍停留在旧值。 */
+        if(brightness != 50 || contrast != 50 || saturation != 50)
+        {
+            ot_isp_csc_attr csc;
+            memset(&csc,0,sizeof(csc));
+            td_s32 ret = ss_mpi_isp_get_csc_attr(vi_pipe,&csc);
+            if(ret != TD_SUCCESS)
+            {
+                DEV_WRITE_LOG_ERROR("ss_mpi_isp_get_csc_attr failed with %#x",ret);
+                ok = false;
+            }
+            else
+            {
+                if(!m_has_csc_base)
+                {
+                    m_csc_base = csc;
+                    m_has_csc_base = true;
+                }
+                csc.enable = TD_TRUE;
+                csc.luma = (td_u8)brightness;
+                csc.contr = (td_u8)contrast;
+                csc.satu = (td_u8)saturation;
+                ret = ss_mpi_isp_set_csc_attr(vi_pipe,&csc);
+                if(ret != TD_SUCCESS)
+                {
+                    DEV_WRITE_LOG_ERROR("ss_mpi_isp_set_csc_attr failed with %#x",ret);
+                    ok = false;
+                }
+            }
+        }
+        else if(m_has_csc_base)
+        {
+            td_s32 ret = ss_mpi_isp_set_csc_attr(vi_pipe,&m_csc_base);
+            if(ret != TD_SUCCESS)
+            {
+                DEV_WRITE_LOG_ERROR("ss_mpi_isp_set_csc_attr restore failed with %#x",ret);
+                ok = false;
+            }
+        }
+
+        /* 锐度：保留 IQ 的自动 ISO 曲线，按 sharpness/50 缩放强度；50 时恢复基线。 */
+        if(sharpness != 50 || m_has_sharpen_base)
+        {
+            ot_isp_sharpen_attr shp;
+            if(!m_has_sharpen_base)
+            {
+                memset(&shp,0,sizeof(shp));
+                td_s32 ret = ss_mpi_isp_get_sharpen_attr(vi_pipe,&shp);
+                if(ret != TD_SUCCESS)
+                {
+                    DEV_WRITE_LOG_ERROR("ss_mpi_isp_get_sharpen_attr failed with %#x",ret);
+                    return false;
+                }
+                m_sharpen_base = shp;
+                m_has_sharpen_base = true;
+            }
+            shp = m_sharpen_base;
+            if(sharpness != 50)
+            {
+                float scale = (float)sharpness / 50.0f;
+                for(int i = 0; i < OT_ISP_SHARPEN_GAIN_NUM; ++i)
+                {
+                    shp.manual_attr.texture_strength[i] =
+                        (td_u16)std::min(4095.0f, shp.manual_attr.texture_strength[i] * scale);
+                    shp.manual_attr.edge_strength[i] =
+                        (td_u16)std::min(4095.0f, shp.manual_attr.edge_strength[i] * scale);
+                }
+                for(int iso = 0; iso < OT_ISP_AUTO_ISO_NUM; ++iso)
+                {
+                    for(int i = 0; i < OT_ISP_SHARPEN_GAIN_NUM; ++i)
+                    {
+                        shp.auto_attr.texture_strength[i][iso] =
+                            (td_u16)std::min(4095.0f, shp.auto_attr.texture_strength[i][iso] * scale);
+                        shp.auto_attr.edge_strength[i][iso] =
+                            (td_u16)std::min(4095.0f, shp.auto_attr.edge_strength[i][iso] * scale);
+                    }
+                }
+            }
+            td_s32 ret = ss_mpi_isp_set_sharpen_attr(vi_pipe,&shp);
+            if(ret != TD_SUCCESS)
+            {
+                DEV_WRITE_LOG_ERROR("ss_mpi_isp_set_sharpen_attr failed with %#x",ret);
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    bool vi_isp::apply_exposure_policy(const std::string& mode,
+                                       const std::string& antiflicker,
+                                       int exposure_ms, int gain_db, int fps)
+    {
+        ot_vi_pipe vi_pipe = m_pipes[0];
+        ot_isp_exposure_attr attr;
+        memset(&attr,0,sizeof(attr));
+        td_s32 ret = ss_mpi_isp_get_exposure_attr(vi_pipe,&attr);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_isp_get_exposure_attr failed with %#x",ret);
+            return false;
+        }
+        /* 防闪烁。 */
+        if(antiflicker == "off")
+        {
+            attr.auto_attr.antiflicker.enable = TD_FALSE;
+        }
+        else
+        {
+            attr.auto_attr.antiflicker.enable = TD_TRUE;
+            attr.auto_attr.antiflicker.frequency = (antiflicker == "60hz") ? 60 : 50;
+            attr.auto_attr.antiflicker.mode = OT_ISP_ANTIFLICKER_NORMAL_MODE;
+        }
+        if(mode == "manual")
+        {
+            attr.op_type = OT_OP_MODE_MANUAL;
+            ot_isp_me_attr& me = attr.manual_attr;
+            me.exp_time_op_type = OT_OP_MODE_MANUAL;
+            me.a_gain_op_type = OT_OP_MODE_MANUAL;
+            me.d_gain_op_type = OT_OP_MODE_MANUAL;
+            me.ispd_gain_op_type = OT_OP_MODE_MANUAL;
+            const uint32_t frame_us = fps > 0 ? (1000000u / (uint32_t)fps) : 40000u;
+            uint32_t exp_us = (uint32_t)std::max(1, exposure_ms) * 1000u;
+            if(exp_us > frame_us)
+            {
+                exp_us = frame_us;
+            }
+            me.exp_time = exp_us;
+            if(gain_db < 0) gain_db = 0;
+            if(gain_db > 48) gain_db = 48;
+            float linear = powf(10.0f, (float)gain_db / 20.0f);
+            uint32_t again = (uint32_t)(linear * 1024.0f);
+            if(again < 0x400) again = 0x400;
+            me.a_gain = again;
+            me.d_gain = 1024;
+            me.isp_d_gain = 1024;
+        }
+        else
+        {
+            attr.op_type = OT_OP_MODE_AUTO;
+        }
+        if(attr.ae_run_interval == 0)
+        {
+            attr.ae_run_interval = 1;
+        }
+        ret = ss_mpi_isp_set_exposure_attr(vi_pipe,&attr);
+        if(ret != TD_SUCCESS)
+        {
+            DEV_WRITE_LOG_ERROR("ss_mpi_isp_set_exposure_attr failed with %#x",ret);
+            return false;
+        }
+        DEV_WRITE_LOG_INFO("image exposure mode=%s antiflicker=%s exp=%dms gain=%ddB",
+                           mode.c_str(),antiflicker.c_str(),exposure_ms,gain_db);
         return true;
     }
 

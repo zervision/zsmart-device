@@ -141,7 +141,7 @@ std::string ConfigApplier::apply()
         }
         /* 设备字段已由 apply_device 分类。 */
         if (path.rfind("sensor.", 0) == 0 || path.rfind("streams.", 0) == 0 ||
-            path.rfind("audio.", 0) == 0) {
+            path.rfind("audio.", 0) == 0 || path.rfind("image.", 0) == 0) {
             continue;
         }
         /* 设备信息（管理台展示用，无运行期副作用）。 */

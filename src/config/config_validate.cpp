@@ -389,6 +389,31 @@ bool validate_config(const RuntimeConfig& config, std::string& error,
         return false;
     }
 
+    const auto& img = config.image;
+    auto pct_ok = [](int v) { return v >= 0 && v <= 100; };
+    if (!pct_ok(img.brightness) || !pct_ok(img.contrast) ||
+        !pct_ok(img.saturation) || !pct_ok(img.sharpness)) {
+        error = "image 亮度/对比度/饱和度/锐度必须在 0..100";
+        return false;
+    }
+    if (img.exposure_mode != "auto" && img.exposure_mode != "manual") {
+        error = "image.exposure_mode 只能是 auto 或 manual";
+        return false;
+    }
+    if (img.anti_flicker != "50hz" && img.anti_flicker != "60hz" &&
+        img.anti_flicker != "off") {
+        error = "image.anti_flicker 只能是 50hz / 60hz / off";
+        return false;
+    }
+    if (img.exposure_ms < 1 || img.exposure_ms > 1000) {
+        error = "image.exposure_ms 必须在 1..1000";
+        return false;
+    }
+    if (img.gain_db < 0 || img.gain_db > 48) {
+        error = "image.gain_db 必须在 0..48";
+        return false;
+    }
+
     for (std::size_t i = 0; i < config.events.size(); ++i) {
         const auto& rule = config.events[i];
         if (rule.type == zsmart::event::RuleType::Intrusion &&

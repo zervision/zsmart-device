@@ -124,6 +124,25 @@ bool parse_alarm_config(const Json::Value& object, const char* where,
                          alarm.sound_enable, error);
 }
 
+bool parse_image_config(const Json::Value& object, const char* where,
+                        ImageConfig& img, std::string& error)
+{
+    if (!object.isObject()) {
+        error = std::string(where) + " must be an object";
+        return false;
+    }
+    return optional_int(object, where, "brightness", 50, img.brightness, error) &&
+        optional_int(object, where, "contrast", 50, img.contrast, error) &&
+        optional_int(object, where, "saturation", 50, img.saturation, error) &&
+        optional_int(object, where, "sharpness", 50, img.sharpness, error) &&
+        optional_string(object, where, "exposure_mode", "auto",
+                        img.exposure_mode, error) &&
+        optional_string(object, where, "anti_flicker", "50hz",
+                        img.anti_flicker, error) &&
+        optional_int(object, where, "exposure_ms", 20, img.exposure_ms, error) &&
+        optional_int(object, where, "gain_db", 0, img.gain_db, error);
+}
+
 bool parse_ai_stream(const Json::Value& object, const char* where,
                      AiStreamConfig& ai, std::string& error)
 {
@@ -583,6 +602,10 @@ bool parse_merged_config(const Json::Value& root, RuntimeConfig& config,
     }
     if (root.isMember("alarm") &&
         !parse_alarm_config(root["alarm"], "alarm", config.alarm, error)) {
+        return false;
+    }
+    if (root.isMember("image") &&
+        !parse_image_config(root["image"], "image", config.image, error)) {
         return false;
     }
 

@@ -132,6 +132,18 @@
     "sound_enable": false
   },
 
+  // ── 图像参数：画面调节（50 中性）+ 曝光（在线生效）─────────────────────────
+  "image": {
+    "brightness": 50,
+    "contrast": 50,
+    "saturation": 50,
+    "sharpness": 50,
+    "exposure_mode": "auto",      // auto=自动 | manual=手动
+    "anti_flicker": "50hz",       // 50hz | 60hz | off
+    "exposure_ms": 20,            // 手动曝光时间（ms）
+    "gain_db": 0                  // 手动增益（dB）
+  },
+
   // ── 事件规则：区域入侵（polygon + min_dwell_ms）/ 越界（line_a/line_b + direction）──
   // 坐标为归一化 [0,1]；classes 为 YOLO 类别号（空=全部，0=person）
   "events": [

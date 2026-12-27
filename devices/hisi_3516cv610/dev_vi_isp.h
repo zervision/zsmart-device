@@ -3,6 +3,7 @@
 
 #include "dev_vi.h"
 #include "dev_sys.h"
+#include <string>
 
 //to support rgb raw sensor
 namespace hisilicon{namespace dev{
@@ -37,6 +38,13 @@ namespace hisilicon{namespace dev{
             bool get_isp_exposure_info(isp_exposure_t* val);
             /** 运行期下发 AE 曝光时间上限（微秒，写 auto_attr.exp_time_range.max）。 */
             bool set_ae_exp_time_max_us(uint32_t max_us);
+            /** 图像调节：亮度/对比度/饱和度/锐度（0..100，50 中性）。 */
+            bool apply_image_adjust(int brightness, int contrast,
+                                    int saturation, int sharpness);
+            /** 曝光策略：自动/手动、防闪烁、手动曝光时间(ms)与增益(dB)。 */
+            bool apply_exposure_policy(const std::string& mode,
+                                       const std::string& antiflicker,
+                                       int exposure_ms, int gain_db, int fps);
 
             ot_vi_pipe_attr& vi_pipe_attr();
             ot_vi_chn_attr vi_chn_attr();
@@ -79,6 +87,10 @@ namespace hisilicon{namespace dev{
             bool m_ldc_enable;
             bool m_debreath_effect_enable;
             bool m_wrap_enable;
+            bool m_has_sharpen_base{false};
+            ot_isp_sharpen_attr m_sharpen_base;
+            bool m_has_csc_base{false};
+            ot_isp_csc_attr m_csc_base;
     };
 
 }}//namespace

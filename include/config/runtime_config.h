@@ -36,6 +36,23 @@ struct TimeConfig {
     int sync_interval_sec{3600};
 };
 
+/** 图像调节与曝光（用户面向的 ISP 参数，在线生效）。 */
+struct ImageConfig {
+    /** 亮度/对比度/饱和度/锐度：0..100，50 为中性默认。 */
+    int brightness{50};
+    int contrast{50};
+    int saturation{50};
+    int sharpness{50};
+    /** 曝光模式：auto（自动）| manual（手动，曝光时间 + 增益固定）。 */
+    std::string exposure_mode{"auto"};
+    /** 防闪烁：50hz | 60hz | off。 */
+    std::string anti_flicker{"50hz"};
+    /** 手动曝光时间（毫秒，1..1000；最终受帧间隔上限约束）。 */
+    int exposure_ms{20};
+    /** 手动增益（dB，0..48）。 */
+    int gain_db{0};
+};
+
 /** 报警联动。 */
 struct AlarmConfig {
     /** 事件触发本地声音报警（经板载扬声器播放提示音）。 */
@@ -189,6 +206,7 @@ struct RuntimeConfig {
     DeviceInfoConfig device_info;
     TimeConfig time;
     AlarmConfig alarm;
+    ImageConfig image;
     AudioConfig audio;
     StreamsConfig streams;
     RecordConfig record;
