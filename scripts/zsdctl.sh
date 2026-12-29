@@ -115,7 +115,10 @@ supervise_loop() {
         flock -n 9 || return 0
     fi
 
-    trap 'STOPPING=1; stop_child' TERM INT
+    # 串口 shell 里的 Ctrl-C 是给前台 shell 的；守护进程不能跟着退出。
+    # 只响应 TERM（zsdctl stop 发 TERM），子进程意外退出由本循环重启。
+    trap '' INT QUIT HUP
+    trap 'STOPPING=1; stop_child' TERM
     sleep 1
     echo "$$" >"$PID_FILE"
     watch_log_size "$$"
@@ -146,6 +149,30 @@ supervise_loop() {
     rm -f "$CHILD_PID_FILE" "$PID_FILE"
 }
 
+# 板端内存只有 41MB。内核碎片化后会抬高 watermark boost（实测把 low/high
+# 水位整体抬高 4MB），再叠加 highatomic 预留 4MB，剩下几 MB 也会被判成
+# 内存不足直接 OOM。启动前关闭 boost 并重算水位（写回同一 scale 值会触发
+# setup_per_zone_wmarks 清零已有 boost）。
+tune_vm_for_board() {
+    if [ -w /proc/sys/vm/watermark_boost_factor ]; then
+        echo 0 >/proc/sys/vm/watermark_boost_factor 2>/dev/null || true
+    fi
+    if [ -r /proc/sys/vm/watermark_scale_factor ] && \
+       [ -w /proc/sys/vm/watermark_scale_factor ]; then
+        wsf="$(cat /proc/sys/vm/watermark_scale_factor 2>/dev/null)"
+        if [ -n "$wsf" ]; then
+            echo "$wsf" >/proc/sys/vm/watermark_scale_factor 2>/dev/null || true
+        fi
+    fi
+    if [ -r /proc/sys/vm/min_free_kbytes ] && \
+       [ -w /proc/sys/vm/min_free_kbytes ]; then
+        mfk="$(cat /proc/sys/vm/min_free_kbytes 2>/dev/null)"
+        if [ -n "$mfk" ]; then
+            echo "$mfk" >/proc/sys/vm/min_free_kbytes 2>/dev/null || true
+        fi
+    fi
+}
+
 cmd_start() {
     if is_running; then
         echo "zsmart-device 已在运行 (pid $(cat "$PID_FILE"))"
@@ -153,6 +180,7 @@ cmd_start() {
     fi
     [ -x "$BIN" ] || { echo "缺少可执行文件: $BIN" >&2; return 1; }
     rotate_log
+    tune_vm_for_board
     export LD_LIBRARY_PATH="$ROOT/lib:$ROOT/modules${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     if [ -n "${ZSD_LOG_LEVEL:-}" ]; then
         export ZMS_LOG_LEVEL="$ZSD_LOG_LEVEL"
@@ -230,7 +258,13 @@ cmd_status() {
     if [ -n "$cpid" ] && kill -0 "$cpid" 2>/dev/null; then
         echo "  进程 pid $cpid"
         if [ -r "/proc/$cpid/status" ]; then
-            grep -E "VmRSS|Threads" "/proc/$cpid/status" | sed 's/^/  /'
+            grep -E "VmRSS|VmData|Threads" "/proc/$cpid/status" | sed 's/^/  /'
+        fi
+        if [ -r /proc/meminfo ]; then
+            grep -E "^MemAvailable:|^MemFree:" /proc/meminfo | sed 's/^/  /'
+        fi
+        if [ -r /proc/zoneinfo ]; then
+            awk '/Node 0, zone[[:space:]]+Normal/{z=1} z && /pages free/{print "  " $0} z && /^[[:space:]]+(boost|min|low|high)[[:space:]]+[0-9]+/{print "  " $0} z && /protection/{exit}' /proc/zoneinfo
         fi
         if [ -r "/proc/$cpid/stat" ]; then
             start_ticks="$(awk '{print $22}' "/proc/$cpid/stat" 2>/dev/null)"

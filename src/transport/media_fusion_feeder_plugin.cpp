@@ -59,10 +59,32 @@ void log_mem_diag(const std::string& app, const std::string& stream)
     for (int i = 0; i < nb && i < 9; ++i) {
         pool_bytes += static_cast<size_t>(counts[i]) * kBucketCap[i];
     }
-    zn_debug("[zms-mem] rss=%ldK vsz=%ldK gop=%zuK readers=%d pool=%zuK "
-            "bkts=[%u %u %u %u %u %u %u %u %u]",
-            rss_pages * page_kb, vsz_pages * page_kb, gop_bytes / 1024, readers,
-            pool_bytes / 1024, counts[0], counts[1], counts[2], counts[3], counts[4],
+    long avail_kb = 0;
+    FILE* mi = std::fopen("/proc/meminfo", "r");
+    if (mi) {
+        char line[128];
+        while (std::fgets(line, sizeof(line), mi)) {
+            if (std::sscanf(line, "MemAvailable: %ld kB", &avail_kb) == 1) {
+                break;
+            }
+        }
+        std::fclose(mi);
+    }
+    long threads = 0;
+    FILE* st = std::fopen("/proc/self/status", "r");
+    if (st) {
+        char line[128];
+        while (std::fgets(line, sizeof(line), st)) {
+            if (std::sscanf(line, "Threads: %ld", &threads) == 1) {
+                break;
+            }
+        }
+        std::fclose(st);
+    }
+    zn_info("[zms-mem] rss=%ldK vsz=%ldK avail=%ldK threads=%ld gop=%zuK readers=%d "
+            "pool=%zuK bkts=[%u %u %u %u %u %u %u %u %u]",
+            rss_pages * page_kb, vsz_pages * page_kb, avail_kb, threads, gop_bytes / 1024,
+            readers, pool_bytes / 1024, counts[0], counts[1], counts[2], counts[3], counts[4],
             counts[5], counts[6], counts[7], counts[8]);
 }
 
@@ -185,7 +207,7 @@ void MediaFusionFeederPlugin::on_video(
                 (unsigned long long)n, codec_name(frame->codec()),
                 frame->keyframe() ? 1 : 0, frame->size(), (long long)frame->pts_ms());
     }
-    if ((n % 1500) == 0) {
+    if ((n % 150) == 0) {
         log_mem_diag(cfg_.app, cfg_.stream);
     }
     if (!active_.load()) {
@@ -203,7 +225,7 @@ void MediaFusionFeederPlugin::on_audio(
                 (unsigned long long)n, codec_name(frame->codec()), frame->size(),
                 (long long)frame->pts_ms());
     }
-    if ((n % 4500) == 0) {
+    if ((n % 450) == 0) {
         log_mem_diag(cfg_.app, cfg_.stream);
     }
     if (!active_.load()) {
