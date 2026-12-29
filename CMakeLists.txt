@@ -64,21 +64,21 @@ find_package(Threads REQUIRED)
 #
 # 依赖：先在 zmedia-fusion 用 cmake/toolchains/hisilicon-arm32-musl.cmake
 #       构建出 libzms.so + libznet.so + libzbase.so + 模块 .so（webrtc/storage…）。
-#   共享库 libzms/libznet/libzbase 随程序部署；zsignal/zjson 用静态库。
+#   共享库 libzms/libznet/libzbase 随程序部署；zsignal/cjson 用静态库。
 # ---------------------------------------------------------------------------
 set(MEDIA_FUSION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../zmedia-fusion"
     CACHE PATH "zmedia-fusion 仓库根（进程内媒体引擎 SDK 来源）")
 set(ZMS_SDK_BIN "${MEDIA_FUSION_ROOT}/build/arm32/bin"
     CACHE PATH "zms 共享库目录（libzms/libznet/libzbase.so + modules/）")
 set(ZMS_SDK_STATIC "${MEDIA_FUSION_ROOT}/build/arm32/_libs"
-    CACHE PATH "zsignal/zjson 静态库目录")
+    CACHE PATH "zsignal/cjson 静态库目录")
 
 foreach(_lib zms znet zbase)
     if (NOT EXISTS "${ZMS_SDK_BIN}/lib${_lib}.so")
         message(FATAL_ERROR "缺少 lib${_lib}.so：请先在 ${MEDIA_FUSION_ROOT} 构建 arm32 媒体引擎")
     endif ()
 endforeach ()
-foreach(_a "${ZMS_SDK_STATIC}/zsignal/libzsignal.a" "${ZMS_SDK_STATIC}/zjson/libzjson.a")
+foreach(_a "${ZMS_SDK_STATIC}/zsignal/libzsignal.a" "${ZMS_SDK_STATIC}/cjson/libcjson.a")
     if (NOT EXISTS "${_a}")
         message(FATAL_ERROR "缺少静态库 ${_a}")
     endif ()
@@ -90,7 +90,7 @@ set(ZMS_SDK_INCLUDES
     "${MEDIA_FUSION_ROOT}/libs/znet/include"
     "${MEDIA_FUSION_ROOT}/libs/zbase/include"
     "${MEDIA_FUSION_ROOT}/libs/zsignal/include"
-    "${MEDIA_FUSION_ROOT}/libs/zjson")
+    "${MEDIA_FUSION_ROOT}/3rdparty/cjson")
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +277,7 @@ target_link_libraries(zsmart-device PRIVATE
     "${ZMS_SDK_BIN}/libznet.so"
     "${ZMS_SDK_BIN}/libzbase.so"
     "${ZMS_SDK_STATIC}/zsignal/libzsignal.a"
-    "${ZMS_SDK_STATIC}/zjson/libzjson.a"
+    "${ZMS_SDK_STATIC}/cjson/libcjson.a"
     jsoncpp
     -Wl,--end-group
     Threads::Threads
