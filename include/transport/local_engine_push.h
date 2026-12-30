@@ -38,7 +38,8 @@ public:
     LocalEnginePushBridge& operator=(const LocalEnginePushBridge&) = delete;
 
     void push_start(const std::string& stream, const std::string& whip_url,
-                    const std::string& token, bool ai_detect) override;
+                    const std::string& token, bool ai_detect,
+                    PushStartedCallback on_started) override;
     void push_stop(const std::string& stream, const std::string& reason) override;
     void shutdown() override;
 
@@ -51,6 +52,7 @@ private:
         std::string token;
         std::string reason;
         bool ai_detect{false};
+        PushStartedCallback on_started;
     };
 
     void worker_loop();

@@ -32,8 +32,19 @@ int SignalingPlugin::cb_push_start(void* user, const char* stream, const char* w
     }
     zn_info("[signaling] stream.start stream=%s whip=%s ai=%d", stream,
             whip_url ? whip_url : "", ai_detect ? 1 : 0);
-    self->bridge_->push_start(stream, whip_url ? whip_url : "", token ? token : "",
-                              ai_detect != 0);
+    /* push_start 异步建 WHIP，真正就绪/失败后再回报 stream.started，避免云端
+     * 在媒体源还没上线时就切 pushing、观看端白等 WHEP 404 / P2P 超时。 */
+    self->bridge_->push_start(
+        stream, whip_url ? whip_url : "", token ? token : "", ai_detect != 0,
+        [self](const std::string& s, bool ok, const std::string& err) {
+            if (!self || !self->running_.load() || !self->client_) {
+                return;
+            }
+            zn_info("[signaling] stream.started stream=%s ok=%d%s%s", s.c_str(), ok ? 1 : 0,
+                    err.empty() ? "" : " err=", err.empty() ? "" : err.c_str());
+            (void)zsig_client_send_stream_started(self->client_, s.c_str(), ok ? 1 : 0,
+                                                  err.empty() ? nullptr : err.c_str());
+        });
     return 0;
 }
 
@@ -109,8 +120,13 @@ void SignalingPlugin::cb_connected(void* user, const char* session_id, int heart
 
 void SignalingPlugin::cb_disconnected(void* user, int code, const char* reason)
 {
-    (void)user;
+    auto* self = static_cast<SignalingPlugin*>(user);
     zn_warn("[signaling] disconnected code=%d reason=%s", code, reason ? reason : "");
+    /* 云端重启/网络断开后旧推流会话已失效，主动停掉全部推流，避免板端残留
+     * WHIP 客户端；重连后由云端按需重新下发 stream.start。 */
+    if (self && self->bridge_) {
+        self->bridge_->push_stop_all("signaling disconnected");
+    }
 }
 
 void SignalingPlugin::cb_p2p_request(void* user, const char* stream, const char* peer)
@@ -278,12 +294,14 @@ void SignalingPlugin::stop()
         context_.detection_source->unsubscribe(detect_sub_);
     }
     detect_sub_ = 0;
+    /* 先停桥（会 join 工作线程，期间可能触发 push_start 回调），再销毁信令客户端，
+     * 避免回调拿已释放的 client_。 */
+    if (bridge_) {
+        bridge_->shutdown();
+    }
     if (client_) {
         zsig_client_destroy(&client_);
         client_ = nullptr;
-    }
-    if (bridge_) {
-        bridge_->shutdown();
     }
     zn_info("[signaling] stopped");
 }

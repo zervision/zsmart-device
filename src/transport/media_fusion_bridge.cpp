@@ -2,6 +2,7 @@
 
 #include "transport/media_fusion_engine.h"
 
+#include <zn/platform.h>
 #include <zn/util/log.h>
 
 #include <chrono>
@@ -111,7 +112,8 @@ void MediaFusionBridge::post(Task task)
 }
 
 void MediaFusionBridge::push_start(const std::string& stream, const std::string& whip_url,
-                                   const std::string& token, bool ai_detect)
+                                   const std::string& token, bool ai_detect,
+                                   PushStartedCallback on_started)
 {
     Task t;
     t.kind = Task::Kind::Start;
@@ -119,6 +121,7 @@ void MediaFusionBridge::push_start(const std::string& stream, const std::string&
     t.whip_url = whip_url;
     t.token = token;
     t.ai_detect = ai_detect;
+    t.on_started = std::move(on_started);
     post(std::move(t));
 }
 
@@ -127,6 +130,14 @@ void MediaFusionBridge::push_stop(const std::string& stream, const std::string& 
     Task t;
     t.kind = Task::Kind::Stop;
     t.stream = stream;
+    t.reason = reason;
+    post(std::move(t));
+}
+
+void MediaFusionBridge::push_stop_all(const std::string& reason)
+{
+    Task t;
+    t.kind = Task::Kind::StopAll;
     t.reason = reason;
     post(std::move(t));
 }
@@ -220,6 +231,9 @@ void MediaFusionBridge::worker_loop()
         case Task::Kind::Stop:
             do_stop(task.stream);
             break;
+        case Task::Kind::StopAll:
+            do_stop_all(task.reason);
+            break;
         case Task::Kind::P2PRequest:
             do_p2p_request(task);
             break;
@@ -296,9 +310,10 @@ void MediaFusionBridge::do_p2p_answer(const Task& task)
     }
     zn_info("[zms-bridge] p2p_answer ok stream=%s peer=%s sdp=%zu", local.c_str(),
             task.peer.c_str(), task.data.size());
-    /* ICE/DTLS 建链后请求一个 IDR，让 P2P 首屏不用等下一个 GOP。 */
+    /* ICE/DTLS 建链后请求一个 IDR，让 P2P 首屏不用等下一个 GOP。
+     * 不在这里阻塞 worker：IDR 立即请求，帧会留在 GOP 缓存里等 DTLS 就绪后发送。 */
     const StreamFeed* feed = find_feed(task.stream);
-    if (feed && feed->keyframe_request && sleep_interruptible(600)) {
+    if (feed && feed->keyframe_request) {
         feed->keyframe_request();
     }
 }
@@ -322,6 +337,38 @@ void MediaFusionBridge::do_p2p_stop(const Task& task)
     auto it = p2p_peers_.find(local);
     if (it != p2p_peers_.end()) {
         it->second.erase(task.peer);
+    }
+}
+
+bool MediaFusionBridge::wait_whip_connected(const Task& task, uint64_t created_after_ms,
+                                            int timeout_ms)
+{
+    const std::string local = local_stream(task.stream);
+    for (int waited = 0; waited <= timeout_ms; waited += 100) {
+        if (stopping_.load()) {
+            return false;
+        }
+        const int st = MediaFusionEngine::instance().whip_client_state(app_, local,
+                                                                       created_after_ms);
+        if (st >= 3) {
+            return true;
+        }
+        if (st == -1) {
+            zn_warn("[zms-bridge] whip client failed stream=%s", local.c_str());
+            return false;
+        }
+        if (!sleep_interruptible(100)) {
+            return false;
+        }
+    }
+    zn_warn("[zms-bridge] whip connect timeout stream=%s waited=%dms", local.c_str(), timeout_ms);
+    return false;
+}
+
+void MediaFusionBridge::notify_started(const Task& task, bool ok, const std::string& error)
+{
+    if (task.on_started) {
+        task.on_started(task.stream, ok, error);
     }
 }
 
@@ -352,11 +399,13 @@ void MediaFusionBridge::do_start(const Task& task)
     /* 2. 等本次激活后的首帧/IDR 进入引擎入站（按需流要先拉起编码通道，可能超
      * 150ms；源未创建就起 WHIP 会失败且云端一直等下不了发）。 */
     if (!wait_first_frames(feed, 2500)) {
+        notify_started(task, false, "source not ready");
         do_stop(task.stream);
         return;
     }
 
     /* 3. 直接调引擎 WHIP 客户端推到云端。 */
+    const uint64_t launched_ms = zn_monotonic_ms();
     bool launched = false;
     for (int attempt = 1; attempt <= 8 && !stopping_.load(); ++attempt) {
         if (MediaFusionEngine::instance().whip_start(task.whip_url, app_, local, task.token)) {
@@ -365,6 +414,7 @@ void MediaFusionBridge::do_start(const Task& task)
         }
         zn_warn("[zms-bridge] whip_start attempt=%d not accepted", attempt);
         if (!sleep_interruptible(400)) {
+            notify_started(task, false, "cancelled");
             do_stop(task.stream);
             return;
         }
@@ -372,16 +422,39 @@ void MediaFusionBridge::do_start(const Task& task)
     if (!launched) {
         zn_warn("[zms-bridge] WHIP client failed to start stream=%s, rolling back",
                 task.stream.c_str());
+        notify_started(task, false, "whip_start rejected");
+        do_stop(task.stream);
+        return;
+    }
+    /* 等 WHIP 真正建好（HTTP answer + ICE + DTLS，state>=3）再回 stream.started：
+     * 否则 zsignal 立刻回 ok=1，云端马上切 pushing，观看端在源还没上线时就发
+     * WHEP（404）/P2P（connect timeout），冷启动被重试风暴拖到几十秒。 */
+    if (!wait_whip_connected(task, launched_ms, 12000)) {
+        notify_started(task, false, "whip connect timeout");
         do_stop(task.stream);
         return;
     }
     active_streams_.insert(local);
     pushing_.store(true);
-    /* 4. WHIP 建链（HTTP answer + ICE + DTLS，约几百 ms）完成后立刻请求一个 IDR：
-     * 激活时那个 IDR 通常早于会话的 mux 就绪，云端会一直等下一个关键帧才提交发布
-     * ——这就是之前首屏要等 ~10s、出现蓝条的直接原因。 */
-    if (feed && feed->keyframe_request && sleep_interruptible(600)) {
+    /* 4. 请求一个 IDR 后立即回报 ready（state>=3 说明 WHIP 首帧已发出）：
+     * 观看端拿到 pushing 后会马上发 P2P 请求，worker 不能再 sleep 阻塞该任务。 */
+    if (feed && feed->keyframe_request) {
         feed->keyframe_request();
+    }
+    notify_started(task, true, "");
+}
+
+void MediaFusionBridge::do_stop_all(const std::string& reason)
+{
+    /* 信令断开后云端会话已失效：停掉所有 WHIP 会话并释放喂流，避免残留推流
+     * 客户端占内存/空转；P2P 对端也一并关闭。 */
+    std::set<std::string> locals(active_streams_);
+    for (const auto& entry : p2p_peers_) {
+        locals.insert(entry.first);
+    }
+    for (const auto& local : locals) {
+        zn_info("[zms-bridge] push_stop_all stream=%s reason=%s", local.c_str(), reason.c_str());
+        do_stop(local);
     }
 }
 

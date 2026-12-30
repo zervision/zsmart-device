@@ -49,8 +49,10 @@ public:
     MediaFusionBridge& operator=(const MediaFusionBridge&) = delete;
 
     void push_start(const std::string& stream, const std::string& whip_url,
-                    const std::string& token, bool ai_detect) override;
+                    const std::string& token, bool ai_detect,
+                    PushStartedCallback on_started) override;
     void push_stop(const std::string& stream, const std::string& reason) override;
+    void push_stop_all(const std::string& reason) override;
     void shutdown() override;
 
     void p2p_set_sender(P2PSender sender) override;
@@ -66,7 +68,7 @@ public:
 
 private:
     struct Task {
-        enum class Kind { Start, Stop, P2PRequest, P2PAnswer, P2PCandidate, P2PStop };
+        enum class Kind { Start, Stop, StopAll, P2PRequest, P2PAnswer, P2PCandidate, P2PStop };
         Kind kind{Kind::Start};
         std::string stream;
         std::string whip_url;
@@ -75,11 +77,13 @@ private:
         bool ai_detect{false};
         std::string peer;
         std::string data;  // answer SDP / candidate / reason
+        PushStartedCallback on_started;  // Start：WHIP 就绪/失败后回调
     };
 
     void worker_loop();
     void do_start(const Task& task);
     void do_stop(const std::string& stream);
+    void do_stop_all(const std::string& reason);
     void do_p2p_request(const Task& task);
     void do_p2p_answer(const Task& task);
     void do_p2p_candidate(const Task& task);
@@ -91,6 +95,9 @@ private:
     std::string local_stream(const std::string& stream) const;
     /** 激活喂流后等待首帧（最多 timeout_ms），期间按需重复请求关键帧。 */
     bool wait_first_frames(const StreamFeed* feed, int timeout_ms);
+    /** 等待本次启动的 WHIP 客户端媒体就绪（state>=3）；返回 true=就绪，false=失败/超时。 */
+    bool wait_whip_connected(const Task& task, uint64_t created_after_ms, int timeout_ms);
+    void notify_started(const Task& task, bool ok, const std::string& error);
 
     std::string app_;
     std::vector<StreamFeed> feeds_;

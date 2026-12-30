@@ -404,6 +404,30 @@ void MediaFusionEngine::whip_stop(const std::string& app, const std::string& str
     }
 }
 
+int MediaFusionEngine::whip_client_state(const std::string& app, const std::string& stream,
+                                         uint64_t created_after_ms) const
+{
+    const zms_webrtc_port_ops* port = zms_webrtc_port_get();
+    if (!port || !port->client_stats_all) {
+        return -1;
+    }
+    zms_webrtc_client_stats stats[16];
+    const std::size_t n = port->client_stats_all(stats, 16);
+    int state = -2;
+    uint64_t newest = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (std::strcmp(stats[i].kind, "whip") != 0 || app != stats[i].app ||
+            stream != stats[i].stream || stats[i].created_ms < created_after_ms) {
+            continue;
+        }
+        if (state == -2 || stats[i].created_ms >= newest) {
+            newest = stats[i].created_ms;
+            state = stats[i].state;
+        }
+    }
+    return state;
+}
+
 void MediaFusionEngine::shutdown()
 {
     if (!init_tried_.load()) {

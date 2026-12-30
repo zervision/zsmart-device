@@ -71,6 +71,14 @@ public:
     /** 停止匹配 app/stream 的 WHIP 客户端（异步，发往引擎 poller）。 */
     void whip_stop(const std::string& app, const std::string& stream);
 
+    /**
+     * 查询 created_ms 之后创建的、匹配 app/stream 的 WHIP 客户端状态：
+     * -2 = 尚未出现，-1 = 失败，0..3 = 协商/ICE/DTLS/媒体就绪（media_started）。
+     * 多个匹配取最新创建的一个；只在推流工作线程调用。
+     */
+    int whip_client_state(const std::string& app, const std::string& stream,
+                          uint64_t created_after_ms) const;
+
     /** 停服并释放（对应 init，可重复调用）。 */
     void shutdown();
 

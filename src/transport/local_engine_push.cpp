@@ -328,7 +328,8 @@ void LocalEnginePushBridge::post(Task task)
 }
 
 void LocalEnginePushBridge::push_start(const std::string& stream, const std::string& whip_url,
-                                       const std::string& token, bool ai_detect)
+                                       const std::string& token, bool ai_detect,
+                                       PushStartedCallback on_started)
 {
     Task t;
     t.kind = Task::Kind::Start;
@@ -336,6 +337,7 @@ void LocalEnginePushBridge::push_start(const std::string& stream, const std::str
     t.whip_url = whip_url;
     t.token = token;
     t.ai_detect = ai_detect;
+    t.on_started = std::move(on_started);
     post(std::move(t));
 }
 
@@ -397,12 +399,18 @@ void LocalEnginePushBridge::worker_loop()
 
 void LocalEnginePushBridge::do_start(const Task& task)
 {
+    auto notify = [&task](bool ok, const char* err) {
+        if (task.on_started) {
+            task.on_started(task.stream, ok, err ? err : "");
+        }
+    };
     if (stopping_.load()) {
         return;
     }
     if (!active_stream_.empty()) {
         if (active_stream_ == task.stream && active_whip_url_ == task.whip_url) {
             zn_info("[local-engine] push already active stream=%s", task.stream.c_str());
+            notify(true, "");
             return;
         }
         do_stop(active_stream_);
@@ -438,6 +446,7 @@ void LocalEnginePushBridge::do_start(const Task& task)
         local_push_(true);
     }
     if (!sleep_interruptible(400)) {
+        notify(false, "cancelled");
         do_stop(task.stream);
         return;
     }
@@ -463,12 +472,14 @@ void LocalEnginePushBridge::do_start(const Task& task)
             zn_warn("[local-engine] client_start attempt=%d failed: %s", attempt,
                     j.isMember("msg") ? j["msg"].asString().c_str() : "no response");
             if (!sleep_interruptible(400)) {
+                notify(false, "cancelled");
                 do_stop(task.stream);
                 return;
             }
             continue;
         }
         if (!sleep_interruptible(400)) {
+            notify(false, "cancelled");
             do_stop(task.stream);
             return;
         }
@@ -500,6 +511,7 @@ void LocalEnginePushBridge::do_start(const Task& task)
             break;
         }
         if (!sleep_interruptible(400)) {
+            notify(false, "cancelled");
             do_stop(task.stream);
             return;
         }
@@ -516,12 +528,14 @@ void LocalEnginePushBridge::do_start(const Task& task)
         } else {
             zn_warn("[local-engine] WHIP client failed to start stream=%s, rolling back",
                     task.stream.c_str());
+            notify(false, "whip client failed");
             do_stop(task.stream);
             return;
         }
     }
     active_stream_ = task.stream;
     active_whip_url_ = task.whip_url;
+    notify(true, "");
 }
 
 void LocalEnginePushBridge::do_stop(const std::string& stream)

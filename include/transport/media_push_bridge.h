@@ -26,14 +26,22 @@ struct P2PSender {
  */
 class IMediaPushBridge {
 public:
+    /** push_start 的异步结果回调：WHIP 真正就绪（ok=true）或失败（ok=false + error）。 */
+    using PushStartedCallback =
+        std::function<void(const std::string& stream, bool ok, const std::string& error)>;
+
     virtual ~IMediaPushBridge() = default;
 
-    /** 请求启动某路流的推流（异步实现，调用方不阻塞）。 */
+    /** 请求启动某路流的推流（异步实现，调用方不阻塞；结果经 on_started 回传）。 */
     virtual void push_start(const std::string& stream, const std::string& whip_url,
-                            const std::string& token, bool ai_detect) = 0;
+                            const std::string& token, bool ai_detect,
+                            PushStartedCallback on_started) = 0;
 
     /** 请求停止某路流的推流（reason: idle/shutdown 等）。 */
     virtual void push_stop(const std::string& stream, const std::string& reason) = 0;
+
+    /** 请求停止全部推流会话（信令断开/重连等场景）；默认无操作，按需实现。 */
+    virtual void push_stop_all(const std::string& reason) { (void)reason; }
 
     /** 进程退出清理：停止所有已启动的推流（应可重复调用）。 */
     virtual void shutdown() = 0;
