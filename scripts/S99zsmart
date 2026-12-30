@@ -1,0 +1,12 @@
+#!/bin/sh
+# 开机自启 zsmart-device：程序放在本地 SD 的 /mnt/sdcard/zsd，不依赖 NFS。
+# 等待 SD 挂载就绪（最多 20 秒），再用 sh 调 zsdctl 后台启动（兼容 vfat 无执行位）。
+ZSD_ROOT=/mnt/sdcard/zsd
+i=0
+while [ ! -f "$ZSD_ROOT/zsdctl.sh" ] && [ "$i" -lt 20 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+if [ -f "$ZSD_ROOT/zsdctl.sh" ]; then
+    sh "$ZSD_ROOT/zsdctl.sh" start
+fi

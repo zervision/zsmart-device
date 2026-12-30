@@ -49,6 +49,7 @@
 #include <vector>
 #include <thread>
 #include <chrono>
+#include <fcntl.h>
 #include <unistd.h>
 #include <ucontext.h>
 #include <limits.h>
@@ -77,6 +78,21 @@ void on_fatal_signal(int sig, siginfo_t* /*info*/, void* context)
 #endif
     std::fprintf(stderr, "\n[zsmart] FATAL sig=%d pc=0x%lx\n", sig,
                  (unsigned long)pc);
+    /* 崩溃现场：把 /proc/self/maps 原样打出来，用来把 pc 对应到共享库偏移
+     * （板端日志落文件，printf 在信号里不可靠，这里用 fd 直接 write）。 */
+    {
+        int mfd = open("/proc/self/maps", O_RDONLY);
+        if (mfd >= 0) {
+            char mbuf[1024];
+            ssize_t n;
+            (void)write(STDERR_FILENO, "[zsmart] maps:\n",
+                        sizeof("[zsmart] maps:\n") - 1);
+            while ((n = read(mfd, mbuf, sizeof(mbuf))) > 0) {
+                (void)write(STDERR_FILENO, mbuf, (size_t)n);
+            }
+            (void)close(mfd);
+        }
+    }
     std::fflush(stderr);
     _exit(128 + sig);
 }

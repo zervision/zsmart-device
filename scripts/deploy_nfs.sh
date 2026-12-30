@@ -133,6 +133,7 @@ mkdir -p "$STAGE/lib" "$STAGE/modules" "$STAGE/etc" "$STAGE/www"
 
 install -m 0755 "$DEVICE_BIN" "$STAGE/zsmart-device"
 install -m 0755 "$ROOT/scripts/zsdctl.sh" "$STAGE/zsdctl.sh"
+install -m 0755 "$ROOT/scripts/S99zsmart" "$STAGE/S99zsmart"
 # 默认引擎基线配置只作为模板下发，不覆盖板端现有 etc/zms.ini（板端配置含现场参数）。
 install -m 0644 "$ROOT/etc/zms.ini" "$STAGE/etc/zms.ini.example"
 cp -a "$ROOT/www/." "$STAGE/www/"
@@ -176,13 +177,13 @@ closed_rev="$(git_rev "$MEDIA_ROOT/closed")"
     [[ $first -eq 1 ]] || printf ',\n'
     printf '    {"path": "%s", "size": %s, "sha256": "%s"}' "$rel" "$size" "$sha"
     first=0
-  done < <(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc www -type f | sort)
+  done < <(cd "$STAGE" && find zsmart-device zsdctl.sh S99zsmart lib modules etc www -type f | sort)
   printf '\n  ]\n}\n'
 } > "$STAGE/manifest.json"
 
 echo "bundle: $STAGE"
 echo "  version=$VERSION device=$device_rev media=$media_rev closed=$closed_rev"
-(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc www -type f -exec ls -l {} +)
+(cd "$STAGE" && find zsmart-device zsdctl.sh S99zsmart lib modules etc www -type f -exec ls -l {} +)
 
 if [[ "$CMD" == "bundle" ]]; then
   exit 0
@@ -202,7 +203,7 @@ while IFS= read -r rel; do
   mkdir -p "$TARGET/$(dirname "$rel")"
   install -m 0755 "$STAGE/$rel" "$TARGET/$rel.tmp"
   mv -f "$TARGET/$rel.tmp" "$TARGET/$rel"
-done < <(cd "$STAGE" && find zsmart-device zsdctl.sh lib modules etc -type f | sort)
+done < <(cd "$STAGE" && find zsmart-device zsdctl.sh S99zsmart lib modules etc -type f | sort)
 install -m 0644 "$STAGE/manifest.json" "$TARGET/manifest.json"
 # www 整目录替换（页面文件会增删改名，逐文件覆盖会留下孤儿文件）
 if [[ -d "$TARGET/www" ]]; then
